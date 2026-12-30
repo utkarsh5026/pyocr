@@ -8,7 +8,11 @@
   lighter: one line for name, type and *Required*, the hint as a caption under it, and reorder / remove buttons
   that appear on the row you're on. Provider notes stay inside the editor; the summary line shows “⚠ 1 note” instead.
 - **Hide the page list or the text panel** on the Pages view with the buttons at the top corners of the page image,
-  or `[` / `]`. The choice is remembered; picking a text tab brings the panel back.
+  or `[` / `]`. The choice is remembered; picking a picking a text tab brings the panel back.
+- **Fixed: on Windows, an LLM or OCR result with characters such as `₹`, `→` or Hindi could not be saved**, and left
+  an empty cache file that made Home, *All files* and the document's pages fail with `JSONDecodeError`. Files in
+  `DATA_DIR` are now always UTF-8 and written atomically, and a damaged cached result counts as "not extracted yet".
+  Existing folders keep working; extract the affected pages again to fill the gaps.
 
 ## 0.8.0 - 2026-11-28
 

@@ -27,7 +27,6 @@ per-document lock.
 from __future__ import annotations
 
 import hashlib
-import json
 import logging
 import queue
 import re
@@ -42,6 +41,8 @@ from pathlib import Path
 from typing import Any
 
 import pymupdf
+
+from .jsonfile import read_cache, read_json, write_json
 
 # Extensions PyMuPDF understands. Used to give the file a proper suffix so
 # PyMuPDF picks the right parser, and to reject obviously wrong uploads early.
@@ -207,15 +208,14 @@ class OpenDocument:
                     with self._lock:
                         stats.append(self._compute_page_stats(self._handle()[n]))
                     time.sleep(0)  # let a waiting render take the lock; re-acquiring at once would starve it
-                tmp = self._page_stats_path.with_suffix(".json.tmp")
-                tmp.write_text(json.dumps({"version": _PAGE_STATS_VERSION, "pages": stats}, separators=(",", ":")))
-                tmp.replace(self._page_stats_path)
+                write_json(self._page_stats_path, {"version": _PAGE_STATS_VERSION, "pages": stats},
+                           separators=(",", ":"))
             self._page_stats = stats
             return stats
 
     def _load_page_stats(self) -> list[dict[str, Any]] | None:
         try:
-            data = json.loads(self._page_stats_path.read_text())
+            data = read_json(self._page_stats_path)
         except (OSError, ValueError):
             return None
         pages = data.get("pages") if isinstance(data, dict) else None
@@ -327,13 +327,13 @@ class OpenDocument:
     def save_ocr_layer(self, number: int, engine: str, layer: TextLayer) -> None:
         cache = self._ocr_cache_path(number, engine)
         cache.parent.mkdir(parents=True, exist_ok=True)
-        cache.write_text(json.dumps(layer.to_json(), ensure_ascii=False))
+        write_json(cache, layer.to_json())
 
     def ocr_text(self, number: int, *, dpi: int, language: str, force: bool = False) -> TextLayer:
         """Tesseract OCR via PyMuPDF. Results are cached on disk because OCR is slow."""
         cache = self._ocr_cache_path(number)
-        if cache.exists() and not force:
-            return TextLayer.from_json(json.loads(cache.read_text()))
+        if not force and (data := read_cache(cache)) is not None:
+            return TextLayer.from_json(data)
         with self._lock:
             page = self._page(number)
             t0 = time.perf_counter()
@@ -355,8 +355,8 @@ class OpenDocument:
         return layer
 
     def cached_ocr_text(self, number: int, engine: str = DEFAULT_OCR_ENGINE) -> TextLayer | None:
-        cache = self._ocr_cache_path(number, engine)
-        return TextLayer.from_json(json.loads(cache.read_text())) if cache.exists() else None
+        data = read_cache(self._ocr_cache_path(number, engine))
+        return TextLayer.from_json(data) if data is not None else None
 
     # -- other PDF libraries (see pdftext.py) --------------------------------
     def _native_cache_path(self, number: int, library: str) -> Path:
@@ -365,13 +365,13 @@ class OpenDocument:
         return self.folder / "native" / library / f"{number}.json"
 
     def cached_native_layer(self, number: int, library: str) -> TextLayer | None:
-        cache = self._native_cache_path(number, library)
-        return TextLayer.from_json(json.loads(cache.read_text())) if cache.exists() else None
+        data = read_cache(self._native_cache_path(number, library))
+        return TextLayer.from_json(data) if data is not None else None
 
     def save_native_layer(self, number: int, library: str, layer: TextLayer) -> None:
         cache = self._native_cache_path(number, library)
         cache.parent.mkdir(parents=True, exist_ok=True)
-        cache.write_text(json.dumps(layer.to_json(), ensure_ascii=False))
+        write_json(cache, layer.to_json())
 
     # -- LLM result cache -----------------------------------------------------
     def _llm_dir(self, number: int) -> Path:
@@ -395,16 +395,17 @@ class OpenDocument:
     def save_llm_result(self, number: int, key: str, result: dict[str, Any]) -> None:
         folder = self._llm_dir(number)
         folder.mkdir(parents=True, exist_ok=True)
-        (folder / f"{key}.json").write_text(json.dumps(result, ensure_ascii=False, indent=1))
+        write_json(folder / f"{key}.json", result, indent=1)
 
     def load_llm_result(self, number: int, key: str) -> dict[str, Any] | None:
-        path = self._llm_dir(number) / f"{key}.json"
-        return json.loads(path.read_text()) if path.exists() else None
+        return read_cache(self._llm_dir(number) / f"{key}.json")
 
     def list_llm_results(self, number: int) -> list[dict[str, Any]]:
         results = []
         for path in self._llm_dir(number).glob("*.json"):
-            data = json.loads(path.read_text())
+            data = read_cache(path)
+            if data is None:
+                continue
             data["key"] = path.stem
             results.append(data)
         return sorted(results, key=lambda r: r.get("created_at", 0), reverse=True)
@@ -418,15 +419,13 @@ class OpenDocument:
 
     def load_corrected(self, number: int) -> dict[str, Any] | None:
         path = self._corrected_path(number)
-        return json.loads(path.read_text()) if path.exists() else None
+        return read_json(path) if path.exists() else None
 
     def save_corrected(self, number: int, text: str, based_on: list[str] | None = None) -> dict[str, Any]:
         record = {"text": text, "updated_at": time.time(), "based_on": list(based_on or [])}
         path = self._corrected_path(number)
         path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = path.with_suffix(".tmp")
-        tmp.write_text(json.dumps(record, ensure_ascii=False, indent=1))
-        tmp.replace(path)  # a half-written file would lose the user's work
+        write_json(path, record, indent=1)  # atomic: a half-written file would lose the user's work
         return record
 
     def delete_corrected(self, number: int) -> bool:
@@ -486,7 +485,7 @@ class DocumentStore:
         folder = self.root / meta.id
         folder.mkdir(parents=True)
         (folder / f"source{ext}").write_bytes(data)
-        (folder / "meta.json").write_text(json.dumps(asdict(meta), indent=1))
+        write_json(folder / "meta.json", asdict(meta), indent=1)
         return meta
 
     def get(self, doc_id: str) -> OpenDocument:
@@ -500,7 +499,7 @@ class DocumentStore:
             meta_path = folder / "meta.json"
             if not meta_path.exists():
                 raise DocumentError("unknown document")
-            doc = OpenDocument(folder, DocumentMeta(**json.loads(meta_path.read_text())))
+            doc = OpenDocument(folder, DocumentMeta(**read_json(meta_path)))
             self._open[doc_id] = doc
             while len(self._open) > self._max_open:
                 _, evicted = self._open.popitem(last=False)
@@ -538,7 +537,7 @@ class DocumentStore:
         metas = []
         for meta_path in self.root.glob("*/meta.json"):
             try:
-                metas.append(DocumentMeta(**json.loads(meta_path.read_text())))
+                metas.append(DocumentMeta(**read_json(meta_path)))
             except (ValueError, TypeError):
                 continue
         return sorted(metas, key=lambda m: m.created_at, reverse=True)

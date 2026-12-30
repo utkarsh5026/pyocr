@@ -21,7 +21,6 @@ comes first.
 
 from __future__ import annotations
 
-import json
 import os
 import random
 import re
@@ -35,6 +34,7 @@ from io import BytesIO
 from pathlib import Path, PurePosixPath
 
 from .documents import SUPPORTED_EXTENSIONS, DocumentError, DocumentMeta, DocumentStore
+from .jsonfile import read_json, write_json
 
 _WS_ID_RE = re.compile(r"^[0-9a-f]{32}$")
 MAX_NAME_LEN = 80
@@ -159,13 +159,10 @@ class WorkspaceStore:
         return self.root / f"{ws_id}.json"
 
     def _write(self, ws: Workspace) -> None:
-        path = self._path(ws.id)
-        tmp = path.with_suffix(".json.tmp")
-        tmp.write_text(json.dumps(asdict(ws), ensure_ascii=False, indent=1))
-        tmp.replace(path)
+        write_json(self._path(ws.id), asdict(ws), indent=1)
 
     def _read(self, path: Path) -> Workspace:
-        ws = Workspace(**json.loads(path.read_text()))
+        ws = Workspace(**read_json(path))
         # drop documents that were deleted outside a workspace
         ws.doc_ids = [d for d in ws.doc_ids if (self.documents.root / d / "meta.json").exists()]
         return ws

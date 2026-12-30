@@ -37,6 +37,7 @@ isn't on PATH (`HAS_TESSERACT` in `tests/conftest.py`); say so if they were skip
 src/pyocr_toolkit/
   config.py      Settings (pydantic-settings; env vars / .env)
   documents.py   DocumentStore + OpenDocument: storage, PyMuPDF rendering, native text, Tesseract OCR, caches
+  jsonfile.py    write_json (UTF-8, atomic) / read_json / read_cache: use these for every JSON file in DATA_DIR
   service.py     Services: run an LLM on a page, list sources, page text by source; parse_pages()
   jobs.py        JobManager: in-memory background extraction jobs over page lists
   compare.py     normalize / score (CER, WER) / word_diff

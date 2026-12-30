@@ -45,7 +45,7 @@ jobs:
           python -m venv /tmp/venv
           /tmp/venv/bin/pip install dist/*.whl
           cd /tmp && /tmp/venv/bin/pyocr --version
-          /tmp/venv/bin/python -c "from fastapi.testclient import TestClient; from pyocr_toolkit.api import create_app; c = TestClient(create_app()); assert c.get('/').status_code == 200; assert c.get('/static/common.js').status_code == 200"
+          /tmp/venv/bin/python -c "from fastapi.testclient import TestClient; from pyocr_toolkit.api import create_app; c = TestClient(create_app(), base_url='http://localhost'); assert c.get('/').status_code == 200; assert c.get('/static/common.js').status_code == 200"
       - uses: actions/upload-artifact@v4
         with:
           name: dist

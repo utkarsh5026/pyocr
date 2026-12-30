@@ -28,7 +28,7 @@ import uuid
 from dataclasses import asdict, dataclass, field
 from typing import Any, Literal
 
-from .documents import DEFAULT_OCR_ENGINE, DocumentStore
+from .documents import DEFAULT_OCR_ENGINE, DocumentError, DocumentStore, OpenDocument
 from .llm import catalog
 from .preprocess import Preprocess
 from .service import LLMSpec, Services
@@ -164,18 +164,18 @@ class JobManager:
                   llm=asdict(llm) if llm else None, engine=engine if kind == "ocr" else None, force=force,
                   price=price)
         self.jobs[job.id] = job
-        self._tasks[job.id] = asyncio.get_running_loop().create_task(self._run(job))
+        self._tasks[job.id] = asyncio.get_running_loop().create_task(self._run(job, doc))
         return job
 
     def cancel(self, job_id: str) -> Job | None:
         job = self.jobs.get(job_id)
         task = self._tasks.get(job_id)
         if job and task and not task.done():
-            task.cancel()
+            # called from a worker thread; asyncio tasks may only be touched on their own loop
+            task.get_loop().call_soon_threadsafe(task.cancel)
         return job
 
-    async def _run(self, job: Job) -> None:
-        doc = self.store.get(job.doc_id)
+    async def _run(self, job: Job, doc: OpenDocument) -> None:
         job.status = "running"
         job.started_at = time.time()
         spec = LLMSpec(**job.llm) if job.llm else None
@@ -209,6 +209,8 @@ class JobManager:
                             job.current_pages.append(page)
 
                 try:
+                    if doc.deleted:  # don't pay for pages of a document that's gone
+                        raise DocumentError("the document was deleted")
                     if job.kind == "ocr":
                         page, engine = chunk[0], job.engine or DEFAULT_OCR_ENGINE
                         if not job.force and doc.cached_ocr_text(page, engine) is not None:

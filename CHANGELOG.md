@@ -8,7 +8,22 @@
   lighter: one line for name, type and *Required*, the hint as a caption under it, and reorder / remove buttons
   that appear on the row you're on. Provider notes stay inside the editor; the summary line shows “⚠ 1 note” instead.
 - **Hide the page list or the text panel** on the Pages view with the buttons at the top corners of the page image,
-  or `[` / `]`. The choice is remembered; picking a text tab brings the panel back.
+  or `[` / `]`. The choice is remembered; picking a picking a text tab brings the panel back.
+- **Fixed: on Windows, an LLM or OCR result with characters such as `₹`, `→` or Hindi could not be saved**, and left
+  an empty cache file that made Home, *All files* and the document's pages fail with `JSONDecodeError`. Files in
+  `DATA_DIR` are now always UTF-8 and written atomically, and a damaged cached result counts as "not extracted yet".
+  Existing folders keep working; extract the affected pages again to fill the gaps.
+- **Fixed: paid model replies that were lost or broke the page.** A structured reply with `NaN`, half an emoji, a huge
+  number or very deep nesting is now stored or reported as unusable instead of failing with a 500. A schema with a
+  broken `pattern`, `minimum`, ... is refused before the model is called.
+- **Fixed: one bad document no longer breaks listings and search.** Damaged or missing files, a truncated image, or a
+  document deleted while a page loads affect only that document. A job stops calling the model when its document is
+  deleted, and its results no longer recreate the deleted folder.
+- **Fixed:** a corrupted file inside a zip is skipped instead of failing the upload; `pyocr serve --port` refuses ports
+  over 65535 instead of serving on another one; a page range such as `1-9999999999` no longer eats all memory;
+  `LLM_CONCURRENCY=0` no longer waits forever; Help, Providers and Models fit a phone screen.
+- **Security:** requests that change something are refused when they come from another website, and imports refuse cloud
+  metadata addresses written as numbers or behind a host name.
 
 ## 0.8.0 - 2026-11-28
 

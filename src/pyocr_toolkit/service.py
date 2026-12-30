@@ -124,7 +124,7 @@ class Services:
         self.providers = providers
         self.ocr_engines = ocr_engines if ocr_engines is not None else build_ocr_engines(settings)
         self.text_libraries = text_libraries if text_libraries is not None else build_text_libraries()
-        self.llm_semaphore = asyncio.Semaphore(settings.llm_concurrency)
+        self.llm_semaphore = asyncio.Semaphore(max(1, settings.llm_concurrency))  # 0 would wait forever
         # Values saved on the Providers page override env vars; applied here so the
         # web app and the CLI see the same configuration.
         self.credentials = CredentialStore(settings, providers, self.ocr_engines)
@@ -656,7 +656,14 @@ class Services:
                     e["latency_ms"] += src.get("latency_ms") or 0
                     e["has_usage"] = True
             for n in doc.iter_pages():
-                texts = {s["id"]: t for s in ranked if (t := self.page_text(doc, n, s["id"])) is not None}
+                texts = {}
+                for s in ranked:
+                    try:
+                        text = self.page_text(doc, n, s["id"])
+                    except DocumentError:  # a damaged file or page: that source has no text here
+                        continue
+                    if text is not None:
+                        texts[s["id"]] = text
                 ref_text, ref_kind = None, None
                 if reference in ("auto", "corrected"):
                     ref_text = self.page_text(doc, n, CORRECTED_SOURCE)
@@ -854,7 +861,7 @@ def parse_pages(spec: str | None, page_count: int) -> list[int]:
         try:
             if "-" in part:
                 a, b = part.split("-", 1)
-                pages.update(range(int(a), int(b) + 1))
+                pages.update(range(max(1, int(a)), min(page_count, int(b)) + 1))  # clamped: "1-9999999999"
             else:
                 pages.add(int(part))
         except ValueError as exc:

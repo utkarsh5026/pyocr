@@ -39,6 +39,14 @@ def _services():
     return settings, Services(settings, build_providers(settings))
 
 
+def _port(text: str) -> int:
+    """argparse type: some systems wrap a port over 65535 around and quietly serve on another one."""
+    port = int(text)
+    if not 0 <= port <= 65535:
+        raise argparse.ArgumentTypeError(f"{port} is not a port; use 1-65535")
+    return port
+
+
 def _write_output(text: str, out: Path | None) -> None:
     if out:
         out.write_text(text, encoding="utf-8")
@@ -362,7 +370,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     s = sub.add_parser("serve", help="run the web app")
     s.add_argument("--host", default="127.0.0.1", help="use 0.0.0.0 to allow other machines (no auth!)")
-    s.add_argument("--port", type=int, default=8000)
+    s.add_argument("--port", type=_port, default=8000)
     s.add_argument("--open", action="store_true", help="open the browser")
     s.add_argument("--log-level", default="info")
     s.set_defaults(func=cmd_serve)
@@ -433,7 +441,7 @@ def main(argv: list[str] | None = None) -> None:
         parser.error(f"--engine must be native, native:<library>, ocr, ocr:<engine> or llm (got '{engine}')")
     try:
         sys.exit(args.func(args))
-    except (ValueError, FileNotFoundError, DocumentError, ProviderError) as exc:
+    except (ValueError, OSError, DocumentError, ProviderError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         sys.exit(2)
 

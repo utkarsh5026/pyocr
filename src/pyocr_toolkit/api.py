@@ -301,7 +301,7 @@ def build_api(settings: Settings, store: DocumentStore, services: Services, jobs
         metas = store.list()
         if not details:
             return [m.__dict__ for m in metas]
-        return [doc_summary(store.get(m.id)) for m in metas]
+        return [doc_summary(doc) for doc in store.existing(m.id for m in metas)]
 
     @api.post("/documents", status_code=201, tags=["documents"])
     async def upload(file: UploadFile = File(...)):
@@ -520,11 +520,12 @@ def build_api(settings: Settings, store: DocumentStore, services: Services, jobs
     # -------------------------------------------------------------- workspaces
     def ws_json(ws, details: bool = False) -> dict:
         body = asdict(ws)
-        metas = [store.get(d).meta for d in ws.doc_ids]
+        docs = list(store.existing(ws.doc_ids))
+        metas = [doc.meta for doc in docs]
         body["document_count"] = len(metas)
         body["page_count"] = sum(m.page_count for m in metas)
         if details:
-            body["documents"] = [doc_summary(store.get(d)) for d in ws.doc_ids]
+            body["documents"] = [doc_summary(doc) for doc in docs]
         return body
 
     @api.get("/workspaces", tags=["workspaces"])
@@ -837,12 +838,7 @@ def build_api(settings: Settings, store: DocumentStore, services: Services, jobs
         ``Services.leaderboard``.
         """
         ids = workspaces.get(workspace).doc_ids if workspace else [m.id for m in store.list()]
-        docs = []
-        for i in ids:
-            try:
-                docs.append(store.get(i))
-            except DocumentError:  # deleted since it was added to the workspace
-                continue
+        docs = list(store.existing(ids))
         opts = compare.NormalizeOptions(ignore_case, ignore_punctuation)
         res = services.leaderboard(docs, reference, shared, opts)
         return {"workspace": workspace, **res}
@@ -919,7 +915,10 @@ def build_api(settings: Settings, store: DocumentStore, services: Services, jobs
         wanted = {s.strip() for s in sources.split(",") if s.strip()}
         results, total = [], 0
         for meta in store.list()[:max_documents]:
-            pages_out, doc_total, _ = _search_doc(store.get(meta.id), q, wanted, 3, boxes=False)
+            try:
+                pages_out, doc_total, _ = _search_doc(store.get(meta.id), q, wanted, 3, boxes=False)
+            except DocumentError:  # deleted meanwhile, or its file is damaged: still search the others
+                continue
             if pages_out:
                 total += doc_total
                 results.append({"document": meta.__dict__, "total": doc_total, "pages": pages_out[:25]})
@@ -984,6 +983,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.services = services
     app.state.jobs = jobs
     app.state.workspaces = workspaces
+
+    @app.middleware("http")
+    async def _refuse_cross_site_writes(request: Request, call_next):
+        # There's no auth, so another website open in the same browser could otherwise upload files here or
+        # start paid extractions. Browsers set this header themselves; scripts and the CLI don't send it.
+        if request.method not in ("GET", "HEAD", "OPTIONS") and request.headers.get("sec-fetch-site") == "cross-site":
+            return JSONResponse({"detail": "cross-site request refused; use the pyocr tab instead"}, status_code=403)
+        return await call_next(request)
 
     @app.exception_handler(DocumentError)
     async def _doc_error(request: Request, exc: DocumentError):

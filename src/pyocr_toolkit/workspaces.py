@@ -21,7 +21,6 @@ comes first.
 
 from __future__ import annotations
 
-import json
 import os
 import random
 import re
@@ -29,12 +28,14 @@ import threading
 import time
 import uuid
 import zipfile
+import zlib
 from collections.abc import Iterable
 from dataclasses import asdict, dataclass, field
 from io import BytesIO
 from pathlib import Path, PurePosixPath
 
 from .documents import SUPPORTED_EXTENSIONS, DocumentError, DocumentMeta, DocumentStore
+from .jsonfile import read_json, write_json
 
 _WS_ID_RE = re.compile(r"^[0-9a-f]{32}$")
 MAX_NAME_LEN = 80
@@ -159,13 +160,10 @@ class WorkspaceStore:
         return self.root / f"{ws_id}.json"
 
     def _write(self, ws: Workspace) -> None:
-        path = self._path(ws.id)
-        tmp = path.with_suffix(".json.tmp")
-        tmp.write_text(json.dumps(asdict(ws), ensure_ascii=False, indent=1))
-        tmp.replace(path)
+        write_json(self._path(ws.id), asdict(ws), indent=1)
 
     def _read(self, path: Path) -> Workspace:
-        ws = Workspace(**json.loads(path.read_text()))
+        ws = Workspace(**read_json(path))
         # drop documents that were deleted outside a workspace
         ws.doc_ids = [d for d in ws.doc_ids if (self.documents.root / d / "meta.json").exists()]
         return ws
@@ -186,7 +184,7 @@ class WorkspaceStore:
         for path in self.root.glob("*.json"):
             try:
                 out.append(self._read(path))
-            except (ValueError, TypeError):
+            except (OSError, ValueError, TypeError):
                 continue
         return sorted(out, key=lambda w: w.created_at, reverse=True)
 
@@ -194,7 +192,10 @@ class WorkspaceStore:
         path = self._path(ws_id)
         if not path.exists():
             raise WorkspaceError("unknown workspace")
-        return self._read(path)
+        try:
+            return self._read(path)
+        except (ValueError, TypeError) as exc:
+            raise WorkspaceError(f"this workspace's file is damaged ({path})") from exc
 
     def create(self, name: str | None = None, doc_ids: Iterable[str] = ()) -> Workspace:
         with self._lock:
@@ -308,7 +309,12 @@ def _archive_members(filename: str, data: bytes, max_bytes: int, result: IngestR
             if total > max_bytes * ARCHIVE_TOTAL_FACTOR:
                 raise WorkspaceError(f"'{filename}' unpacks to more than {ARCHIVE_TOTAL_FACTOR * max_bytes // (1024 * 1024)} MB. "
                                      "Split it or raise MAX_UPLOAD_MB.")
-            yield path.name, zf.read(info)
+            try:
+                member = zf.read(info)
+            except (zipfile.BadZipFile, zlib.error, NotImplementedError, EOFError, OSError, ValueError) as exc:
+                result.skipped.append({"name": label, "reason": f"damaged or unsupported zip entry ({exc})"})
+                continue
+            yield path.name, member
 
 
 def ingest(store: DocumentStore, files: Iterable[tuple[str, bytes]], *, max_bytes: int,

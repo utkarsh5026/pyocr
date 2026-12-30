@@ -27,7 +27,6 @@ per-document lock.
 from __future__ import annotations
 
 import hashlib
-import json
 import logging
 import queue
 import re
@@ -36,12 +35,14 @@ import threading
 import time
 import uuid
 from collections import OrderedDict
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
 import pymupdf
+
+from .jsonfile import clean_text, read_cache, read_json, write_json
 
 # Extensions PyMuPDF understands. Used to give the file a proper suffix so
 # PyMuPDF picks the right parser, and to reject obviously wrong uploads early.
@@ -73,8 +74,14 @@ class OCRUnavailableError(DocumentError):
 DEFAULT_OCR_ENGINE = "tesseract"
 _ENGINE_ID_RE = re.compile(r"^[a-z0-9_]+$")
 
+#: Keys every saved text layer has (see TextLayer.to_json).
+_LAYER_KEYS = ("source", "text", "words")
+
 #: Bump when the fields in ``pages.json`` change; older files are then recomputed.
 _PAGE_STATS_VERSION = 1
+#: What page_stats() reports for a page that can't be read (missing or damaged file).
+_UNREADABLE_PAGE = {"width": 612.0, "height": 792.0, "rotation": 0, "native_chars": 0, "image_count": 0,
+                    "looks_scanned": True}
 
 
 @dataclass
@@ -163,11 +170,35 @@ class OpenDocument:
     # -- lifecycle -----------------------------------------------------------
     @property
     def source_path(self) -> Path:
-        return next(self.folder.glob("source.*"))
+        path = next(self.folder.glob("source.*"), None)
+        if path is None:
+            raise DocumentError(f"the stored file of '{self.meta.filename}' is missing; delete the document and "
+                                "upload it again")
+        return path
+
+    @property
+    def deleted(self) -> bool:
+        """Whether the document is gone from disk. Checked there because a job can outlive this object's store entry."""
+        return not (self.folder / "meta.json").exists()
+
+    def _writable(self, folder: Path) -> Path:
+        """``folder``, created if needed, unless the document was deleted: a late result must not bring it back."""
+        if self.deleted:
+            raise DocumentError("the document was deleted")
+        folder.mkdir(parents=True, exist_ok=True)
+        return folder
 
     def _handle(self) -> pymupdf.Document:
         if self._doc is None or self._doc.is_closed:
-            self._doc = pymupdf.open(self.source_path)
+            path, problem = self.source_path, None
+            try:
+                self._doc = pymupdf.open(path)
+            except Exception as exc:  # PyMuPDF raises several exception types here
+                problem = str(exc)
+            if problem is not None:
+                # Raised here, not chained: PyMuPDF's exception keeps the file open for as long as it lives, and
+                # Windows can't delete an open file, so the damaged document couldn't be removed.
+                raise DocumentError(f"the stored file of '{self.meta.filename}' can't be opened ({problem})")
         return self._doc
 
     def close(self) -> None:
@@ -179,7 +210,11 @@ class OpenDocument:
     def _page(self, number: int) -> pymupdf.Page:
         if not 0 <= number < self.meta.page_count:
             raise DocumentError(f"page {number} out of range (document has {self.meta.page_count} pages)")
-        return self._handle()[number]
+        doc = self._handle()
+        try:
+            return doc[number]
+        except Exception as exc:  # a damaged page; the other pages may be fine
+            raise DocumentError(f"page {number + 1} can't be read: the file is damaged ({exc})") from exc
 
     # -- page info / rendering ----------------------------------------------
     @property
@@ -200,25 +235,34 @@ class OpenDocument:
                 return self._page_stats
             stats = self._load_page_stats()
             if stats is None:
-                stats = []
+                stats, readable = [], True
                 for n in range(self.meta.page_count):
                     # Lock per page, not for the whole pass: page renders interleave with a
                     # background pass over a large document instead of waiting for all of it.
                     with self._lock:
-                        stats.append(self._compute_page_stats(self._handle()[n]))
+                        try:
+                            stats.append(self._compute_page_stats(self._page(n)))
+                        except Exception as exc:  # it counts as empty, so it can't hide the rest of the library
+                            log.warning("page %d of %s can't be read: %s", n + 1, self.meta.id, exc)
+                            stats.append(dict(_UNREADABLE_PAGE))
+                            readable = False
                     time.sleep(0)  # let a waiting render take the lock; re-acquiring at once would starve it
-                tmp = self._page_stats_path.with_suffix(".json.tmp")
-                tmp.write_text(json.dumps({"version": _PAGE_STATS_VERSION, "pages": stats}, separators=(",", ":")))
-                tmp.replace(self._page_stats_path)
+                if self.deleted:
+                    raise DocumentError("unknown document")
+                if readable:  # else try again next time: the file may have been put back
+                    write_json(self._page_stats_path, {"version": _PAGE_STATS_VERSION, "pages": stats},
+                               separators=(",", ":"))
             self._page_stats = stats
             return stats
 
     def _load_page_stats(self) -> list[dict[str, Any]] | None:
         try:
-            data = json.loads(self._page_stats_path.read_text())
+            data = read_json(self._page_stats_path)
         except (OSError, ValueError):
             return None
-        pages = data.get("pages") if isinstance(data, dict) else None
+        if not isinstance(data, dict):
+            return None
+        pages = data.get("pages")
         if data.get("version") != _PAGE_STATS_VERSION or not isinstance(pages, list) \
                 or len(pages) != self.meta.page_count:
             return None
@@ -287,7 +331,10 @@ class OpenDocument:
                 # Pick the largest DPI <= requested that keeps the long edge in bounds.
                 long_edge_pt = max(page.rect.width, page.rect.height)
                 dpi = max(36, min(dpi, int(max_edge_px * 72 / long_edge_pt)))
-            pix = page.get_pixmap(dpi=dpi, alpha=False, colorspace=pymupdf.csRGB)
+            try:
+                pix = page.get_pixmap(dpi=dpi, alpha=False, colorspace=pymupdf.csRGB)
+            except Exception as exc:  # e.g. a page too large to rasterise at this DPI
+                raise DocumentError(f"page {number + 1} can't be rendered at {dpi} DPI ({exc})") from exc
             if fmt == "jpeg":
                 data, mime = pix.tobytes("jpeg", jpg_quality=jpg_quality), "image/jpeg"
             elif fmt == "ppm":
@@ -326,14 +373,14 @@ class OpenDocument:
 
     def save_ocr_layer(self, number: int, engine: str, layer: TextLayer) -> None:
         cache = self._ocr_cache_path(number, engine)
-        cache.parent.mkdir(parents=True, exist_ok=True)
-        cache.write_text(json.dumps(layer.to_json(), ensure_ascii=False))
+        self._writable(cache.parent)
+        write_json(cache, layer.to_json())
 
     def ocr_text(self, number: int, *, dpi: int, language: str, force: bool = False) -> TextLayer:
         """Tesseract OCR via PyMuPDF. Results are cached on disk because OCR is slow."""
         cache = self._ocr_cache_path(number)
-        if cache.exists() and not force:
-            return TextLayer.from_json(json.loads(cache.read_text()))
+        if not force and (data := read_cache(cache, *_LAYER_KEYS)) is not None:
+            return TextLayer.from_json(data)
         with self._lock:
             page = self._page(number)
             t0 = time.perf_counter()
@@ -355,8 +402,8 @@ class OpenDocument:
         return layer
 
     def cached_ocr_text(self, number: int, engine: str = DEFAULT_OCR_ENGINE) -> TextLayer | None:
-        cache = self._ocr_cache_path(number, engine)
-        return TextLayer.from_json(json.loads(cache.read_text())) if cache.exists() else None
+        data = read_cache(self._ocr_cache_path(number, engine), *_LAYER_KEYS)
+        return TextLayer.from_json(data) if data is not None else None
 
     # -- other PDF libraries (see pdftext.py) --------------------------------
     def _native_cache_path(self, number: int, library: str) -> Path:
@@ -365,13 +412,13 @@ class OpenDocument:
         return self.folder / "native" / library / f"{number}.json"
 
     def cached_native_layer(self, number: int, library: str) -> TextLayer | None:
-        cache = self._native_cache_path(number, library)
-        return TextLayer.from_json(json.loads(cache.read_text())) if cache.exists() else None
+        data = read_cache(self._native_cache_path(number, library), *_LAYER_KEYS)
+        return TextLayer.from_json(data) if data is not None else None
 
     def save_native_layer(self, number: int, library: str, layer: TextLayer) -> None:
         cache = self._native_cache_path(number, library)
-        cache.parent.mkdir(parents=True, exist_ok=True)
-        cache.write_text(json.dumps(layer.to_json(), ensure_ascii=False))
+        self._writable(cache.parent)
+        write_json(cache, layer.to_json())
 
     # -- LLM result cache -----------------------------------------------------
     def _llm_dir(self, number: int) -> Path:
@@ -393,18 +440,18 @@ class OpenDocument:
         return f"{provider}__{safe_model}__{digest}"
 
     def save_llm_result(self, number: int, key: str, result: dict[str, Any]) -> None:
-        folder = self._llm_dir(number)
-        folder.mkdir(parents=True, exist_ok=True)
-        (folder / f"{key}.json").write_text(json.dumps(result, ensure_ascii=False, indent=1))
+        folder = self._writable(self._llm_dir(number))
+        write_json(folder / f"{key}.json", result, indent=1)
 
     def load_llm_result(self, number: int, key: str) -> dict[str, Any] | None:
-        path = self._llm_dir(number) / f"{key}.json"
-        return json.loads(path.read_text()) if path.exists() else None
+        return read_cache(self._llm_dir(number) / f"{key}.json", "text")
 
     def list_llm_results(self, number: int) -> list[dict[str, Any]]:
         results = []
         for path in self._llm_dir(number).glob("*.json"):
-            data = json.loads(path.read_text())
+            data = read_cache(path, "text")
+            if data is None:
+                continue
             data["key"] = path.stem
             results.append(data)
         return sorted(results, key=lambda r: r.get("created_at", 0), reverse=True)
@@ -418,15 +465,19 @@ class OpenDocument:
 
     def load_corrected(self, number: int) -> dict[str, Any] | None:
         path = self._corrected_path(number)
-        return json.loads(path.read_text()) if path.exists() else None
+        if not path.exists():
+            return None
+        try:
+            return read_json(path)
+        except ValueError as exc:  # a person's work: say so instead of hiding it like a cache
+            raise DocumentError(f"the corrected text of page {number + 1} is damaged ({path}): repair that file, "
+                                "or delete the corrected text") from exc
 
     def save_corrected(self, number: int, text: str, based_on: list[str] | None = None) -> dict[str, Any]:
-        record = {"text": text, "updated_at": time.time(), "based_on": list(based_on or [])}
+        record = {"text": clean_text(text), "updated_at": time.time(), "based_on": list(based_on or [])}
         path = self._corrected_path(number)
-        path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = path.with_suffix(".tmp")
-        tmp.write_text(json.dumps(record, ensure_ascii=False, indent=1))
-        tmp.replace(path)  # a half-written file would lose the user's work
+        self._writable(path.parent)
+        write_json(path, record, indent=1)  # atomic: a half-written file would lose the user's work
         return record
 
     def delete_corrected(self, number: int) -> bool:
@@ -471,6 +522,8 @@ class DocumentStore:
                 raise DocumentError("document is password protected")
             if doc.page_count == 0:
                 raise DocumentError("document has no pages")
+            if not doc.is_pdf and doc.page_count == 1:
+                doc.load_page(0)  # a truncated image opens fine and only fails here
             meta = DocumentMeta(
                 id=uuid.uuid4().hex,
                 filename=Path(filename).name,
@@ -481,12 +534,16 @@ class DocumentStore:
                 created_at=time.time(),
                 metadata={k: v for k, v in (doc.metadata or {}).items() if v},
             )
+        except DocumentError:
+            raise
+        except Exception as exc:
+            raise DocumentError(f"could not read '{filename}': the file is damaged ({exc})") from exc
         finally:
             doc.close()
         folder = self.root / meta.id
         folder.mkdir(parents=True)
         (folder / f"source{ext}").write_bytes(data)
-        (folder / "meta.json").write_text(json.dumps(asdict(meta), indent=1))
+        write_json(folder / "meta.json", asdict(meta), indent=1)
         return meta
 
     def get(self, doc_id: str) -> OpenDocument:
@@ -500,7 +557,10 @@ class DocumentStore:
             meta_path = folder / "meta.json"
             if not meta_path.exists():
                 raise DocumentError("unknown document")
-            doc = OpenDocument(folder, DocumentMeta(**json.loads(meta_path.read_text())))
+            try:
+                doc = OpenDocument(folder, DocumentMeta(**read_json(meta_path)))
+            except (OSError, ValueError, TypeError) as exc:
+                raise DocumentError(f"this document's {meta_path} is damaged") from exc
             self._open[doc_id] = doc
             while len(self._open) > self._max_open:
                 _, evicted = self._open.popitem(last=False)
@@ -534,12 +594,20 @@ class DocumentStore:
             finally:
                 self._warm_queue.task_done()
 
+    def existing(self, doc_ids: Iterable[str]) -> Iterator[OpenDocument]:
+        """The documents that can still be opened, for listings: one deleted a moment ago must not fail the page."""
+        for doc_id in doc_ids:
+            try:
+                yield self.get(doc_id)
+            except DocumentError:
+                continue
+
     def list(self) -> list[DocumentMeta]:
         metas = []
         for meta_path in self.root.glob("*/meta.json"):
             try:
-                metas.append(DocumentMeta(**json.loads(meta_path.read_text())))
-            except (ValueError, TypeError):
+                metas.append(DocumentMeta(**read_json(meta_path)))
+            except (OSError, ValueError, TypeError):
                 continue
         return sorted(metas, key=lambda m: m.created_at, reverse=True)
 
@@ -548,4 +616,16 @@ class DocumentStore:
         with self._lock:
             self._open.pop(doc_id, None)
         doc.close()
-        shutil.rmtree(doc.folder)
+        # The source goes first: on Windows it can't be deleted while something reads it, and then nothing else
+        # has been touched and the document stays in the library.
+        try:
+            for source in doc.folder.glob("source.*"):
+                source.unlink(missing_ok=True)
+        except PermissionError as exc:
+            raise DocumentError(f"'{doc.meta.filename}' is in use; wait for running jobs or downloads to finish and "
+                                "delete it again") from exc
+        # Then meta.json: from here on the document is unknown and running jobs can't write to it.
+        (doc.folder / "meta.json").unlink(missing_ok=True)
+        shutil.rmtree(doc.folder, ignore_errors=True)
+        if doc.folder.exists():
+            log.warning("some files of the deleted document %s are still in use; remove %s by hand", doc_id, doc.folder)

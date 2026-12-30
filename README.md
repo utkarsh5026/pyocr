@@ -318,7 +318,8 @@ The Help page explains each of these in more depth.
 
 > [!WARNING]
 > **There is no login.** `pyocr serve` listens on `127.0.0.1` by default. If you use `--host 0.0.0.0` or Docker,
-> put it behind your own authentication.
+> put it behind your own authentication. It answers only to `localhost` and IP addresses, so other websites can't
+> reach it through DNS rebinding; to open it under another name, set `ALLOWED_HOSTS=pyocr.example.com` in `.env`.
 
 ## Development
 

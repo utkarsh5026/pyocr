@@ -431,6 +431,9 @@ pyocr extract FILE --preprocess clean                 # adjust the image first (
 pyocr import a.pdf b.pdf scans.zip folder/ -w "Q3"    # add many files as one workspace (zips unpacked)
 pyocr import FILE... --no-workspace                   # add to the Library without grouping
 pyocr import s3://bucket/folder/ https://host/a.pdf   # from S3 (needs the [s3] extra) or links</pre>
+<p>The app answers only to <code>localhost</code> and IP addresses, so another website can't read your documents through
+  a DNS trick. To open it under another name, add <code>ALLOWED_HOSTS=pyocr.example.com</code> to <code>.env</code>
+  and restart.</p>
 <p>Documents processed from the command line also appear in the Library, so you can inspect them in the browser afterwards.</p>
 
 <h2 id="api">HTTP API</h2>

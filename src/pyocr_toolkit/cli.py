@@ -68,7 +68,9 @@ def cmd_serve(args: argparse.Namespace) -> int:
     print(f"pyocr-toolkit {__version__} → {url}", file=sys.stderr)
     if args.open:
         threading.Timer(1.2, lambda: webbrowser.open(url)).start()
-    uvicorn.run(create_app(), host=args.host, port=args.port, log_level=args.log_level)
+    settings = get_settings()
+    settings.allowed_hosts = f"{settings.allowed_hosts},{args.host}"  # a name given to --host is meant to work
+    uvicorn.run(create_app(settings), host=args.host, port=args.port, log_level=args.log_level)
     return 0
 
 

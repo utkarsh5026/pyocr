@@ -21,6 +21,9 @@ class Settings(BaseSettings):
     max_upload_mb: int = 200
     # Most files one import from S3 / web links may add (`pyocr import s3://...`, Import from S3 or URL).
     import_max_files: int = 500
+    # Extra host names this app may be opened under, comma-separated ("pyocr.example.com, *.corp.lan").
+    # localhost and plain IP addresses always work; "*" turns the check off (see hosts.py).
+    allowed_hosts: str = ""
     # DPI used for the page preview shown in the browser.
     preview_dpi: int = 110
     # DPI used for the image sent to the LLM and for Tesseract OCR.

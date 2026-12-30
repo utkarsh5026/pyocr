@@ -24,6 +24,7 @@ from __future__ import annotations
 import os
 import random
 import re
+import struct
 import threading
 import time
 import uuid
@@ -278,14 +279,14 @@ def _archive_members(filename: str, data: bytes, max_bytes: int, result: IngestR
     """Yield ``(name, bytes)`` for each supported file in a zip, recording the rest in ``result.skipped``."""
     try:
         zf = zipfile.ZipFile(BytesIO(data))
-    except zipfile.BadZipFile as exc:
+    except (zipfile.BadZipFile, NotImplementedError, EOFError, OSError, ValueError, struct.error) as exc:
         raise WorkspaceError(f"'{filename}' is not a valid zip file ({exc})") from exc
     with zf:
         infos = [i for i in zf.infolist() if not i.is_dir()]
         if len(infos) > MAX_ARCHIVE_MEMBERS:
             raise WorkspaceError(f"'{filename}' has {len(infos)} files; the limit is {MAX_ARCHIVE_MEMBERS} per zip. "
                                  "Split it into smaller zips.")
-        total = 0
+        wanted = []
         for info in infos:
             path = PurePosixPath(info.filename)
             label = f"{filename}/{info.filename}"
@@ -305,24 +306,26 @@ def _archive_members(filename: str, data: bytes, max_bytes: int, result: IngestR
             if info.file_size > max_bytes:
                 result.skipped.append({"name": label, "reason": f"larger than {max_bytes // (1024 * 1024)} MB"})
                 continue
-            total += info.file_size
-            if total > max_bytes * ARCHIVE_TOTAL_FACTOR:
-                raise WorkspaceError(f"'{filename}' unpacks to more than {ARCHIVE_TOTAL_FACTOR * max_bytes // (1024 * 1024)} MB. "
-                                     "Split it or raise MAX_UPLOAD_MB.")
+            wanted.append((path.name, label, info))
+        # before anything is unpacked, so a refused zip adds nothing
+        if sum(info.file_size for *_, info in wanted) > max_bytes * ARCHIVE_TOTAL_FACTOR:
+            raise WorkspaceError(f"'{filename}' unpacks to more than {ARCHIVE_TOTAL_FACTOR * max_bytes // (1024 * 1024)} MB. "
+                                 "Split it or raise MAX_UPLOAD_MB.")
+        for name, label, info in wanted:
             try:
                 member = zf.read(info)
             except (zipfile.BadZipFile, zlib.error, NotImplementedError, EOFError, OSError, ValueError) as exc:
                 result.skipped.append({"name": label, "reason": f"damaged or unsupported zip entry ({exc})"})
                 continue
-            yield path.name, member
+            yield name, member
 
 
 def ingest(store: DocumentStore, files: Iterable[tuple[str, bytes]], *, max_bytes: int,
            result: IngestResult | None = None) -> IngestResult:
     """Add every file to ``store``, expanding zip archives. Bad files are skipped, not fatal.
 
-    Only a broken archive or one over the safety limits raises, because then
-    nothing in it can be trusted. Pass ``result`` when ``files`` is a generator
+    A broken archive or one over the safety limits is skipped as a whole, because
+    then nothing in it can be trusted; the other files still come in. Pass ``result`` when ``files`` is a generator
     that records its own skips there (``remote.py``), so both kinds stay in order.
     """
     result = result if result is not None else IngestResult()
@@ -337,8 +340,11 @@ def ingest(store: DocumentStore, files: Iterable[tuple[str, bytes]], *, max_byte
         if len(data) > max_bytes:
             result.skipped.append({"name": filename, "reason": f"larger than {max_bytes // (1024 * 1024)} MB"})
         elif is_archive(filename):
-            for name, member in _archive_members(filename, data, max_bytes, result):
-                add_one(name, member)
+            try:
+                for name, member in _archive_members(filename, data, max_bytes, result):
+                    add_one(name, member)
+            except WorkspaceError as exc:
+                result.skipped.append({"name": filename, "reason": str(exc)})
         else:
             add_one(filename, data)
     return result

@@ -190,11 +190,15 @@ class OpenDocument:
 
     def _handle(self) -> pymupdf.Document:
         if self._doc is None or self._doc.is_closed:
-            path = self.source_path
+            path, problem = self.source_path, None
             try:
                 self._doc = pymupdf.open(path)
             except Exception as exc:  # PyMuPDF raises several exception types here
-                raise DocumentError(f"the stored file of '{self.meta.filename}' can't be opened ({exc})") from exc
+                problem = str(exc)
+            if problem is not None:
+                # Raised here, not chained: PyMuPDF's exception keeps the file open for as long as it lives, and
+                # Windows can't delete an open file, so the damaged document couldn't be removed.
+                raise DocumentError(f"the stored file of '{self.meta.filename}' can't be opened ({problem})")
         return self._doc
 
     def close(self) -> None:
@@ -612,6 +616,16 @@ class DocumentStore:
         with self._lock:
             self._open.pop(doc_id, None)
         doc.close()
-        # meta.json first: from here on the document is unknown and running jobs can't write to it
+        # The source goes first: on Windows it can't be deleted while something reads it, and then nothing else
+        # has been touched and the document stays in the library.
+        try:
+            for source in doc.folder.glob("source.*"):
+                source.unlink(missing_ok=True)
+        except PermissionError as exc:
+            raise DocumentError(f"'{doc.meta.filename}' is in use; wait for running jobs or downloads to finish and "
+                                "delete it again") from exc
+        # Then meta.json: from here on the document is unknown and running jobs can't write to it.
         (doc.folder / "meta.json").unlink(missing_ok=True)
-        shutil.rmtree(doc.folder)
+        shutil.rmtree(doc.folder, ignore_errors=True)
+        if doc.folder.exists():
+            log.warning("some files of the deleted document %s are still in use; remove %s by hand", doc_id, doc.folder)

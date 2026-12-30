@@ -8,8 +8,10 @@ from __future__ import annotations
 import asyncio
 import io
 import json
+import os
 import shutil
 import zipfile
+from pathlib import Path
 
 import pytest
 
@@ -109,6 +111,36 @@ def test_unreadable_source_file(client, doc_id, tmp_path, damage):  # noqa: F811
     assert r.status_code == 400 and "stored file" in r.json()["detail"]
     assert not (folder / "pages.json").exists()  # looked at again once the file is back
     assert client.delete(f"/api/documents/{doc_id}").status_code == 204
+
+
+@pytest.mark.skipif(not Path("/proc/self/fd").exists(), reason="needs /proc to list open files")
+def test_failed_open_does_not_keep_the_file_open(client, doc_id):  # noqa: F811
+    """Windows can't delete an open file, so a kept exception must not hold on to the damaged source."""
+    doc = client.app.state.store.get(doc_id)
+    client.app.state.store.wait_for_warmups()
+    doc.close()
+    doc.source_path.write_bytes(b"junk")
+    with pytest.raises(DocumentError, match="can't be opened") as kept:
+        doc.native_text(0)
+    links = [os.readlink(f) for f in Path("/proc/self/fd").iterdir() if f.exists()]
+    assert kept.value and str(doc.source_path) not in links
+
+
+def test_delete_while_the_source_is_locked_keeps_the_document(client, doc_id, monkeypatch):  # noqa: F811
+    client.app.state.store.wait_for_warmups()
+    real = Path.unlink
+
+    def unlink(self, missing_ok=False):
+        if self.name.startswith("source."):
+            raise PermissionError(32, "in use")
+        real(self, missing_ok=missing_ok)
+    with monkeypatch.context() as m:
+        m.setattr(Path, "unlink", unlink)
+        r = client.delete(f"/api/documents/{doc_id}")
+    assert r.status_code == 400 and "in use" in r.json()["detail"]
+    assert client.get(f"/documents/{doc_id}").status_code == 200
+    assert client.delete(f"/api/documents/{doc_id}").status_code == 204
+    assert client.get("/api/documents").json() == []
 
 
 def test_damaged_corrected_text_is_reported_not_hidden(client, doc_id, tmp_path):  # noqa: F811

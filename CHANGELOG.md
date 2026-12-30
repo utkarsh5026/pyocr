@@ -8,7 +8,7 @@
   lighter: one line for name, type and *Required*, the hint as a caption under it, and reorder / remove buttons
   that appear on the row you're on. Provider notes stay inside the editor; the summary line shows “⚠ 1 note” instead.
 - **Hide the page list or the text panel** on the Pages view with the buttons at the top corners of the page image,
-  or `[` / `]`. The choice is remembered; picking a picking a text tab brings the panel back.
+  or `[` / `]`. The choice is remembered; picking a text tab brings the panel back.
 - **Fixed: on Windows, an LLM or OCR result with characters such as `₹`, `→` or Hindi could not be saved**, and left
   an empty cache file that made Home, *All files* and the document's pages fail with `JSONDecodeError`. Files in
   `DATA_DIR` are now always UTF-8 and written atomically, and a damaged cached result counts as "not extracted yet".
@@ -24,6 +24,11 @@
   `LLM_CONCURRENCY=0` no longer waits forever; Help, Providers and Models fit a phone screen.
 - **Security:** requests that change something are refused when they come from another website, and imports refuse cloud
   metadata addresses written as numbers or behind a host name.
+- **Security: pyocr only answers to `localhost` and IP addresses**, so a website can't use DNS rebinding to read your
+  documents. **If you open it under another name** (a reverse proxy, a server's host name), add that name to the new
+  `ALLOWED_HOSTS` setting; until then you get a 403 that says so. A name passed to `pyocr serve --host` works as is.
+- **A bad zip no longer fails the whole upload.** A zip that is broken or over the limits is listed under `skipped` and
+  the other files come in. `POST /api/uploads` therefore answers 201 instead of 400 for it.
 
 ## 0.8.0 - 2026-11-28
 

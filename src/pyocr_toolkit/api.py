@@ -25,6 +25,7 @@ from . import __version__, compare, export, extract, search
 from .brands import brands_json
 from .config import Settings, get_settings
 from .documents import DEFAULT_OCR_ENGINE, DocumentError, DocumentStore, OCRUnavailableError, OpenDocument
+from .hosts import host_allowed
 from .jobs import JobManager
 from .llm import MAX_PAGES_PER_REQUEST, PROMPT_MODES, ProviderError, build_providers, catalog
 from .ocr import build_ocr_engines
@@ -985,7 +986,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.workspaces = workspaces
 
     @app.middleware("http")
-    async def _refuse_cross_site_writes(request: Request, call_next):
+    async def _refuse_other_websites(request: Request, call_next):
+        host = request.headers.get("host")
+        if not host_allowed(host, settings.allowed_hosts):  # DNS rebinding, see hosts.py
+            return JSONResponse({"detail": f"pyocr doesn't answer to the host name '{host}'. If you opened it under this "
+                                 "name on purpose, add the name to ALLOWED_HOSTS in .env and restart; otherwise open it "
+                                 "as http://localhost:<port>"}, status_code=403)
         # There's no auth, so another website open in the same browser could otherwise upload files here or
         # start paid extractions. Browsers set this header themselves; scripts and the CLI don't send it.
         if request.method not in ("GET", "HEAD", "OPTIONS") and request.headers.get("sec-fetch-site") == "cross-site":

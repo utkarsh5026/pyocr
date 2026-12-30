@@ -79,8 +79,8 @@ def test_ingest_zip_skips_junk(tmp_path, sample_zip):
     assert "zip inside a zip" in reasons["batch.zip/nested.zip"]
     assert "could not open" in reasons["broken.pdf"]
     assert not any("MACOSX" in n or "DS_Store" in n for n in reasons)  # silently ignored
-    with pytest.raises(WorkspaceError, match="not a valid zip"):
-        ingest(store, [("bad.zip", b"nope")], max_bytes=1024)
+    res = ingest(store, [("bad.zip", b"nope")], max_bytes=1024)
+    assert not res.documents and "not a valid zip" in res.skipped[0]["reason"]
     # files over the limit are skipped, not fatal
     assert ingest(store, [("big.pdf", b"x" * 20)], max_bytes=10).skipped[0]["reason"].startswith("larger than")
 
@@ -156,7 +156,7 @@ def test_api_upload_errors(client, sample_pdf):  # noqa: F811
     assert r.status_code == 404 and "unknown workspace" in r.json()["detail"]
     assert client.get("/api/documents").json() == []  # nothing stored before the check
     r = client.post("/api/uploads", files=[("files", ("bad.zip", b"nope"))])
-    assert r.status_code == 400 and "not a valid zip" in r.json()["detail"]
+    assert r.status_code == 201 and "not a valid zip" in r.json()["skipped"][0]["reason"]
     # without a workspace the files just land in the library
     r = client.post("/api/uploads", files=[("files", ("a.pdf", sample_pdf)), ("files", ("x.txt.exe", b"?"))]).json()
     assert len(r["documents"]) == 1 and "workspace" not in r and "unsupported" in r["skipped"][0]["reason"]

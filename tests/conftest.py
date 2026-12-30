@@ -14,6 +14,12 @@ def _no_aws_metadata_probe(monkeypatch):
     monkeypatch.setenv("AWS_EC2_METADATA_DISABLED", "true")
 
 
+@pytest.fixture(autouse=True)
+def _test_client_host(monkeypatch):
+    """Starlette's TestClient calls the app ``testserver``, a name it rightly refuses by default."""
+    monkeypatch.setenv("ALLOWED_HOSTS", "testserver")
+
+
 TEXT_PAGE = "Invoice 2024-117\nThe quick brown fox jumps over the lazy dog.\nTotal due: $1,250.00"
 SCAN_PAGE = "Scanned receipt\nThe quick brown fox"
 

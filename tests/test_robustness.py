@@ -15,9 +15,10 @@ from pathlib import Path
 
 import pytest
 
-from pyocr_toolkit import extract
+from pyocr_toolkit import extract, workspaces
 from pyocr_toolkit.cli import build_parser
 from pyocr_toolkit.documents import DocumentError, TextLayer
+from pyocr_toolkit.hosts import host_allowed
 from pyocr_toolkit.jobs import JobManager
 from pyocr_toolkit.remote import check_host, parse_location
 from pyocr_toolkit.service import LLMSpec, parse_pages
@@ -179,6 +180,26 @@ def test_corrupted_zip_member_is_skipped(client, sample_pdf):  # noqa: F811
     assert body["skipped"][0]["name"] == "x.zip/bad.pdf"
 
 
+def _zip(*names, data=b"text"):
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+        for name in names:
+            z.writestr(name, data)
+    return buf.getvalue()
+
+
+def test_bad_zip_does_not_stop_the_other_files(client, sample_pdf, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(workspaces, "MAX_ARCHIVE_MEMBERS", 7)
+    client.app.state.settings.max_upload_mb = 5
+    files = [("a.pdf", sample_pdf), ("broken.zip", b"PK"), ("many.zip", _zip(*(f"{i}.txt" for i in range(8)))),
+             ("large.zip", _zip(*(f"{i}.txt" for i in range(6)), data=b"0" * (4_500_000))), ("b.pdf", sample_pdf)]
+    r = client.post("/api/uploads", files=[("files", f) for f in files])
+    assert r.status_code == 201
+    assert [d["filename"] for d in r.json()["documents"]] == ["a.pdf", "b.pdf"]  # nothing from large.zip either
+    assert [s["name"] for s in r.json()["skipped"]] == ["broken.zip", "many.zip", "large.zip"]
+    assert len(client.get("/api/documents").json()) == 2
+
+
 # ---------------------------------------------------------------- deleting while something runs
 def test_late_results_do_not_bring_a_deleted_document_back(client, doc_id, tmp_path):  # noqa: F811
     store = client.app.state.store
@@ -255,3 +276,24 @@ def test_other_websites_cannot_change_anything(client, doc_id, sample_pdf):  # n
     assert len(client.get("/api/documents").json()) == 1
     ok = client.post("/api/documents", files={"file": ("x.pdf", sample_pdf)}, headers={"sec-fetch-site": "same-origin"})
     assert ok.status_code == 201 and json.loads(ok.text)["filename"] == "x.pdf"
+
+
+@pytest.mark.parametrize("host, allowed, ok", [
+    ("localhost:8000", "", True), ("127.0.0.1:8000", "", True), ("[::1]:8000", "", True), ("192.168.1.5", "", True),
+    ("app.localhost:8000", "", True), ("evil.example:8000", "", False), ("localhost.evil.example", "", False),
+    ("127.0.0.1.evil.example", "", False), ("notlocalhost", "", False),
+    ("Pyocr.Example.com.:443", "other, pyocr.example.com", True), ("x.pyocr.example.com", "pyocr.example.com", False),
+    ("pyocr.example.com", "https://pyocr.example.com:8443/", True), ("a.corp.lan", "*.corp.lan", True),
+    ("corp.lan", "*.corp.lan", False), ("evilcorp.lan", "*.corp.lan", False), ("anything", "*", True),
+])
+def test_host_names(host, allowed, ok):
+    assert host_allowed(host, allowed) is ok
+
+
+def test_dns_rebinding_gets_no_answer(client, doc_id):  # noqa: F811
+    evil = {"host": "evil.example:8000", "origin": "http://evil.example:8000"}
+    for url in ("/", "/api/documents", f"/api/documents/{doc_id}/source", "/static/common.js"):
+        r = client.get(url, headers=evil)
+        assert r.status_code == 403 and "ALLOWED_HOSTS" in r.json()["detail"], url
+    r = client.post("/api/providers/openai/credentials", json={"values": {}}, headers=evil)
+    assert r.status_code == 403

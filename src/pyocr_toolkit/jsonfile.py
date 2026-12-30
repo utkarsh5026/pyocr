@@ -23,6 +23,11 @@ from typing import Any
 log = logging.getLogger(__name__)
 
 
+def clean_text(text: str) -> str:
+    """``text`` without lone surrogates (half an emoji): no UTF-8 file or HTTP response can carry them."""
+    return text.encode("utf-16", "surrogatepass").decode("utf-16", "replace")
+
+
 def write_json(path: Path, data: Any, **dumps_options: Any) -> None:
     """Replace ``path`` with ``data`` as UTF-8 JSON; on any error the old file stays as it was."""
     raw = json.dumps(data, ensure_ascii=False, **dumps_options).encode("utf-8")
@@ -52,13 +57,17 @@ def read_json(path: Path) -> Any:
     return json.loads(text)
 
 
-def read_cache(path: Path) -> Any | None:
+def read_cache(path: Path, *required: str) -> dict[str, Any] | None:
     """Like :func:`read_json` for results that can be extracted again: missing or damaged is ``None``.
 
-    One bad file then reads as "not extracted yet" instead of breaking every page that lists the document.
+    Damaged includes valid JSON that isn't an object with every ``required`` key. One bad file then reads as
+    "not extracted yet" instead of breaking every page that lists the document.
     """
     try:
-        return read_json(path)
+        data = read_json(path)
+        if not isinstance(data, dict) or any(k not in data for k in required):
+            raise ValueError("not a saved result")
+        return data
     except FileNotFoundError:
         return None
     except ValueError as exc:

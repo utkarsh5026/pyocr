@@ -28,6 +28,7 @@ import threading
 import time
 import uuid
 import zipfile
+import zlib
 from collections.abc import Iterable
 from dataclasses import asdict, dataclass, field
 from io import BytesIO
@@ -183,7 +184,7 @@ class WorkspaceStore:
         for path in self.root.glob("*.json"):
             try:
                 out.append(self._read(path))
-            except (ValueError, TypeError):
+            except (OSError, ValueError, TypeError):
                 continue
         return sorted(out, key=lambda w: w.created_at, reverse=True)
 
@@ -191,7 +192,10 @@ class WorkspaceStore:
         path = self._path(ws_id)
         if not path.exists():
             raise WorkspaceError("unknown workspace")
-        return self._read(path)
+        try:
+            return self._read(path)
+        except (ValueError, TypeError) as exc:
+            raise WorkspaceError(f"this workspace's file is damaged ({path})") from exc
 
     def create(self, name: str | None = None, doc_ids: Iterable[str] = ()) -> Workspace:
         with self._lock:
@@ -305,7 +309,12 @@ def _archive_members(filename: str, data: bytes, max_bytes: int, result: IngestR
             if total > max_bytes * ARCHIVE_TOTAL_FACTOR:
                 raise WorkspaceError(f"'{filename}' unpacks to more than {ARCHIVE_TOTAL_FACTOR * max_bytes // (1024 * 1024)} MB. "
                                      "Split it or raise MAX_UPLOAD_MB.")
-            yield path.name, zf.read(info)
+            try:
+                member = zf.read(info)
+            except (zipfile.BadZipFile, zlib.error, NotImplementedError, EOFError, OSError, ValueError) as exc:
+                result.skipped.append({"name": label, "reason": f"damaged or unsupported zip entry ({exc})"})
+                continue
+            yield path.name, member
 
 
 def ingest(store: DocumentStore, files: Iterable[tuple[str, bytes]], *, max_bytes: int,

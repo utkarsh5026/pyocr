@@ -86,7 +86,8 @@ def test_libraries_report_and_config(client, doc_id, monkeypatch):  # noqa: F811
     # pretend pypdf is missing: it's reported with the fix, never listed as a source
     monkeypatch.setattr(type(lib), "problem", lambda self: "pypdf is not installed: run pip install pypdf")
     rows = {r["id"]: r for r in client.get(f"/api/documents/{doc_id}/pages/0/text/native/libraries").json()}
-    assert rows["pymupdf"]["chars"] == len(TEXT_PAGE.strip()) and rows["pymupdf"]["error"] is None
+    native = client.get(f"/api/documents/{doc_id}/pages/0/text/native").json()["text"]  # blank lines vary by version
+    assert rows["pymupdf"]["chars"] == len(native.strip()) and rows["pymupdf"]["error"] is None
     assert rows["pypdf"]["available"] is False and "pip install pypdf" in rows["pypdf"]["install"]
     assert set(rows) == {"pymupdf", *LIBRARIES}
     assert "native:pypdf" not in {s["id"] for s in client.get(f"/api/documents/{doc_id}/sources").json()}

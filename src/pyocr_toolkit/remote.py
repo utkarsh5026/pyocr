@@ -30,6 +30,7 @@ import ipaddress
 import mimetypes
 import os
 import re
+import socket
 from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass
 from email.message import Message
@@ -111,10 +112,23 @@ def check_host(host: str | None) -> None:
     try:
         ip = ipaddress.ip_address(h)
     except ValueError:
-        ip = None
+        try:  # the forms resolvers also accept: 2852039166, 0xA9FEA9FE, 169.254.43518
+            ip = ipaddress.ip_address(socket.inet_aton(h))
+        except (OSError, ValueError):
+            ip = None
     if h in _METADATA_HOSTS or (ip is not None and (ip.is_link_local or ip == _EC2_IPV6_METADATA)):
         raise DocumentError(f"refusing to fetch from {host}: it's a cloud metadata address, which serves this "
                             "machine's credentials, not documents")
+
+
+def _check_resolved(host: str) -> None:
+    """Refuse a name that points at a metadata address (``169.254.169.254.nip.io``)."""
+    try:
+        found = socket.getaddrinfo(host, None)
+    except (OSError, UnicodeError):  # behind a proxy names may only resolve there; the request reports the rest
+        return
+    for *_, address in found:
+        check_host(str(address[0]).split("%")[0])
 
 
 def parse_location(text: str) -> Location:
@@ -130,7 +144,10 @@ def parse_location(text: str) -> Location:
         if not _BUCKET_RE.match(bucket):
             raise DocumentError(f"'{raw}' has no valid bucket name. Write s3://bucket/file.pdf or s3://bucket/folder/.")
         return Location(raw, "s3", bucket, key)
-    parts = urlsplit(raw)
+    try:
+        parts = urlsplit(raw)
+    except ValueError as exc:
+        raise DocumentError(f"'{raw}' isn't a valid address ({exc})") from exc
     if not parts.hostname:
         raise DocumentError(f"'{raw}' has no host name")
     check_host(parts.hostname)
@@ -178,8 +195,13 @@ def make_s3_client(settings: Settings) -> Any:
 
 def make_http_client(transport: httpx.BaseTransport | None = None) -> httpx.Client:
     """An httpx client that follows redirects but refuses metadata addresses on every hop."""
+    def check(request: httpx.Request) -> None:
+        check_host(request.url.host)
+        if transport is None:  # a real request, not a test's mock
+            _check_resolved(request.url.host)
+
     return httpx.Client(timeout=HTTP_TIMEOUT, follow_redirects=True, transport=transport,
-                        event_hooks={"request": [lambda r: check_host(r.url.host)]})
+                        event_hooks={"request": [check]})
 
 
 def aws_status(settings: Settings) -> tuple[bool, str]:
@@ -397,7 +419,7 @@ class RemoteFetcher:
         except DocumentError as exc:  # a redirect to a metadata address
             self.skip(label, str(exc))
             return
-        except httpx.HTTPError as exc:
+        except (httpx.HTTPError, httpx.InvalidURL, ValueError) as exc:  # ValueError: a bad host name
             self.skip(label, f"download failed: {exc}")
             return
         yield name, bytes(buf)

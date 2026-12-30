@@ -29,11 +29,14 @@ from __future__ import annotations
 import copy
 import difflib
 import json
+import math
 import re
 from dataclasses import dataclass
 from typing import Any, Literal
 
 from pydantic import BaseModel, Field
+
+from .jsonfile import clean_text
 
 
 # ------------------------------------------------------------------ presets
@@ -257,6 +260,20 @@ def _nullable(node: dict[str, Any]) -> dict[str, Any]:
     return {"anyOf": [inner, {"type": "null"}], **({"description": desc} if desc else {})}
 
 
+def _check_constraint(where: str, key: str, value: Any) -> None:
+    """Refuse a constraint :func:`validate` couldn't run: found later, it would lose a reply already paid for."""
+    if key == "pattern":
+        try:
+            re.compile(value)
+        except (re.error, TypeError) as exc:
+            raise SchemaError(f"{where}: 'pattern' isn't a valid regular expression ({exc})") from exc
+    elif key in ("minimum", "maximum", "minLength", "maxLength", "minItems", "maxItems"):
+        if not isinstance(value, (int, float)) or isinstance(value, bool):
+            raise SchemaError(f"{where}: '{key}' must be a number")
+    elif key == "enum" and not isinstance(value, list):
+        raise SchemaError(f"{where}: 'enum' must be a list of allowed values")
+
+
 def normalize(schema: Any) -> dict[str, Any]:
     """Return the strict, self-contained form of ``schema`` (see the module docstring).
 
@@ -297,6 +314,7 @@ def normalize(schema: Any) -> dict[str, Any]:
             elif key == "required" and not (isinstance(value, list) and all(isinstance(x, str) for x in value)):
                 raise SchemaError(f"{where}: 'required' must be a list of field names, e.g. [\"total\"]")
             elif key in _KEEP:
+                _check_constraint(where, key, value)
                 out[key] = value
         types = out.get("type")
         for t in types if isinstance(types, list) else [types] if types else []:
@@ -367,6 +385,35 @@ def resolve(spec: str | dict | None) -> tuple[dict[str, Any], str, str | None]:
 _FENCE = re.compile(r"^\s*```[a-zA-Z]*\s*\n?(.*?)\n?\s*```\s*$", re.S)
 
 
+_MAX_DEPTH = 100
+
+
+def _storable(value: Any, depth: int = 0) -> Any:
+    """``value`` as something every JSON reader accepts.
+
+    Python reads ``NaN``, ``1e999`` and half an emoji (``"\\ud83d"``) without complaint, but they can't be sent
+    to the browser: a saved one would break the page on every visit. Numbers like that become ``None``.
+    """
+    if depth > _MAX_DEPTH:
+        raise ValueError(f"nested more than {_MAX_DEPTH} levels deep")
+    if isinstance(value, float):
+        return value if math.isfinite(value) else None
+    if isinstance(value, str):
+        return clean_text(value)
+    if isinstance(value, list):
+        return [_storable(v, depth + 1) for v in value]
+    if isinstance(value, dict):
+        return {clean_text(k): _storable(v, depth + 1) for k, v in value.items()}
+    return value
+
+
+def _loads(body: str) -> Any:
+    try:
+        return _storable(json.loads(body))
+    except RecursionError as exc:
+        raise ValueError("nested too deeply") from exc
+
+
 def parse_reply(text: str) -> tuple[Any, str | None]:
     """Model reply -> (data, error). Tolerates code fences and chatter around one JSON object."""
     body = text.strip()
@@ -374,15 +421,17 @@ def parse_reply(text: str) -> tuple[Any, str | None]:
     if m:
         body = m.group(1).strip()
     try:
-        return json.loads(body), None
-    except json.JSONDecodeError:
+        return _loads(body), None
+    except ValueError:
         pass
     start, end = body.find("{"), body.rfind("}")
     if start != -1 and end > start:
         try:
-            return json.loads(body[start:end + 1]), None
+            return _loads(body[start:end + 1]), None
         except json.JSONDecodeError as exc:
             return None, f"the reply isn't valid JSON ({exc.msg} at line {exc.lineno})"
+        except ValueError as exc:  # too deep, or a number with thousands of digits
+            return None, f"the reply can't be used ({exc})"
     return None, "the reply contains no JSON object"
 
 

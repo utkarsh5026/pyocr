@@ -14,6 +14,7 @@ import time
 from dataclasses import dataclass, field
 
 from ..config import env_status
+from ..jsonfile import clean_text
 from . import catalog
 from .prompts import schema_instructions
 
@@ -134,6 +135,7 @@ class Provider(abc.ABC):
             raise ProviderError(f"no model given for {self.label}")
         t0 = time.perf_counter()
         result = await self._transcribe(req, model)
+        result.text = clean_text(result.text)
         result.latency_ms = round((time.perf_counter() - t0) * 1000, 1)
         return result
 

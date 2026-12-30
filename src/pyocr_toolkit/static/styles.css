@@ -1079,7 +1079,7 @@ h3.h-icon .icon { width: 16px; height: 16px; }
   #workspace.no-panel { grid-template-rows: 1fr; }
   .grid-2, .hero { grid-template-columns: 1fr; }
   .steps { grid-template-columns: 1fr 1fr; }
-  .help { grid-template-columns: 1fr; }
+  .help { grid-template-columns: minmax(0, 1fr); }
   .toc { position: static; }
 }
 @media (max-width: 760px) {
@@ -1091,7 +1091,11 @@ h3.h-icon .icon { width: 16px; height: 16px; }
 }
 @media (max-width: 640px) {
   .status-row, .steps { grid-template-columns: 1fr; }
-  .provider-grid { grid-template-columns: 1fr; }
+  .provider-grid { grid-template-columns: minmax(0, 1fr); }
+  .provider .env td:first-child { white-space: normal; overflow-wrap: anywhere; }
+  .help article table { display: block; overflow-x: auto; }
+  .help article code { overflow-wrap: anywhere; }
+  select { max-width: 100%; }
   body.app { height: auto; overflow: auto; }
   #workspace { display: flex; flex-direction: column; }
   .side-cols, .diff-cols { grid-template-columns: 1fr; }

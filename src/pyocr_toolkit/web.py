@@ -19,7 +19,7 @@ from fastapi.templating import Jinja2Templates
 from . import __version__
 from .brands import brand
 from .config import Settings
-from .documents import DocumentStore
+from .documents import DocumentError, DocumentStore
 from .jobs import JobManager
 from .llm import catalog
 from .service import Services
@@ -76,8 +76,18 @@ def build_web(settings: Settings, store: DocumentStore, services: Services, jobs
         return {**doc.meta.__dict__, "native_pages": len(native), "ocr_pages": len(ocr),
                 "llm_pages": len(llm), "missing_pages": missing, "status": status, "workspaces": in_ws}
 
+    def summaries(doc_ids, memberships: dict) -> list[dict]:
+        """For listings: skips a document that was deleted while the page was being built."""
+        out = []
+        for doc_id in doc_ids:
+            try:
+                out.append(summary(doc_id, memberships))
+            except DocumentError:
+                continue
+        return out
+
     def ws_summary(ws, memberships: dict) -> dict:
-        docs = [summary(d, memberships) for d in ws.doc_ids]
+        docs = summaries(ws.doc_ids, memberships)
         return {"id": ws.id, "name": ws.name, "created_at": ws.created_at, "updated_at": ws.updated_at,
                 "docs": docs, "page_count": sum(d["page_count"] for d in docs),
                 "missing_pages": sum(d["missing_pages"] for d in docs),
@@ -85,8 +95,8 @@ def build_web(settings: Settings, store: DocumentStore, services: Services, jobs
 
     @web.get("/", response_class=HTMLResponse)
     def home(request: Request):
-        recent = [summary(m.id) for m in store.list()[:6]]
         memberships = workspaces.memberships()
+        recent = summaries([m.id for m in store.list()[:6]], memberships)
         recent_ws = [ws_summary(w, memberships) for w in workspaces.list()[:4]]
         configured = [p for p in services.providers.values() if p.configured]
         return page(request, "home.html", "home", recent=recent, configured=configured,
@@ -97,7 +107,7 @@ def build_web(settings: Settings, store: DocumentStore, services: Services, jobs
     @web.get("/documents", response_class=HTMLResponse)
     def library(request: Request):
         memberships = workspaces.memberships()
-        return page(request, "library.html", "library", docs=[summary(m.id, memberships) for m in store.list()],
+        return page(request, "library.html", "library", docs=summaries([m.id for m in store.list()], memberships),
                     spaces=workspaces.list())
 
     @web.get("/workspaces", response_class=HTMLResponse)

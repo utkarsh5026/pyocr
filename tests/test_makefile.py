@@ -97,6 +97,7 @@ def test_without_rich_help_works_and_tasks_point_to_install(monkeypatch, capsys)
 def test_windows_branch_finds_python_without_a_posix_shell():
     """`command -v` and /dev/null left PYTHON empty on Windows, so every target failed."""
     # `make test` runs this inside another make, whose ARGS and flags would leak in
-    env = {k: v for k, v in os.environ.items() if k not in ("MAKEFLAGS", "MFLAGS", "MAKELEVEL", "MAKEOVERRIDES", "ARGS", "PYTHON")}
+    leaks = {"MAKEFLAGS", "MFLAGS", "MAKELEVEL", "MAKEOVERRIDES", "ARGS", "PYTHON"}
+    env = {k: v for k, v in os.environ.items() if k not in leaks}
     out = subprocess.run(["make", "-n", "OS=Windows_NT", "help"], cwd=ROOT, capture_output=True, text=True, env=env)
     assert out.stdout.strip() == "python makefile.py help", out.stderr

@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **See Markdown transcriptions rendered.** Text from the Markdown prompt (and from Mistral OCR, which returns
+  Markdown) now shows as a formatted page with headings, lists and tables, in the page inspector (LLM, OCR and
+  *Columns*) and in *Full text*. *Source* / *Rendered* (or `m` in the inspector) switches to the raw Markdown and
+  back, and the choice is remembered. Copy, exports and comparisons still use the source. Images in the text are
+  named, never loaded, and HTML in it is shown rather than run.
 - **Simpler structured-data setup.** *Fields to extract* is now one row: the preset, then **Edit fields** and
   **✨ Describe** buttons that open the field editor or the plain-words drafter below it, one at a time. The editor
   has three tabs, *Fields*, *JSON* and *Example* (the example output used to sit under the editor). Field rows are

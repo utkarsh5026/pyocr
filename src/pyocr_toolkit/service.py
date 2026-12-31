@@ -762,6 +762,7 @@ class Services:
             known = self.ocr_engines.get(engine)
             sources.append({"id": ocr_source_id(engine), "kind": "ocr", "engine": engine,
                             "label": self.ocr_label(engine), "brand": known.brand if known else "",
+                            "markdown": bool(known and known.returns_markdown),
                             "pages": ocr_pages[engine]})
         llm: dict[str, dict[str, Any]] = {}
         for p in range(n):
@@ -770,6 +771,7 @@ class Services:
                     "id": f"llm:{r['key']}", "kind": "llm", "key": r["key"],
                     "brand": getattr(self.providers.get(r["provider"]), "brand", ""),
                     "provider": r["provider"], "model": r["model"], "prompt_mode": r.get("prompt_mode"),
+                    "markdown": r.get("prompt_mode") == "markdown",
                     "preprocess": r.get("preprocess"), "schema_label": r.get("schema_label"),
                     "pages_per_request": r.get("pages_per_request", 1),
                     "label": f"{r.get('provider_label') or r['provider']} · {r['model']} · {r.get('prompt_mode')}"

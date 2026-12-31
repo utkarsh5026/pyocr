@@ -8,11 +8,12 @@
     <label>Source
       <select id="source-select">
         {% for s in sources %}
-        <option value="{{ s.id }}" {{ 'disabled' if not s.page_count }}>{{ s.label }} ({{ s.page_count }}/{{ doc.page_count }} pages)</option>
+        <option value="{{ s.id }}" data-markdown="{{ 'yes' if s.markdown else 'maybe' if s.prompt_mode == 'custom' else '' }}" {{ 'disabled' if not s.page_count }}>{{ s.label }} ({{ s.page_count }}/{{ doc.page_count }} pages)</option>
         {% endfor %}
       </select>
     </label>
     <label class="check"><input type="checkbox" id="show-images"> {{ icon('image') }}Page images</label>
+    <label class="check" id="md-view-label" title="Show Markdown as a formatted page. Off: its source, as the model wrote it" hidden><input type="checkbox" id="md-view"> {{ icon('type') }}Rendered</label>
     <input type="search" id="find" placeholder="Find in text…">
     <span id="find-count" class="small"></span>
     <div class="spacer"></div>
@@ -25,4 +26,5 @@
   <div id="reader-pages" class="reader-pages"></div>
 </div>
 {% endblock %}
-{% block scripts %}<script src="/static/reader.js?v={{ version }}"></script>{% endblock %}
+{% block scripts %}<script src="/static/markdown.js?v={{ version }}"></script>
+<script src="/static/reader.js?v={{ version }}"></script>{% endblock %}

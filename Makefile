@@ -7,9 +7,23 @@
 #   make test ARGS="-k compare"
 #   make serve ARGS="--port 9000 --open"
 #
-# Use a specific interpreter (e.g. your venv) with PYTHON=.venv/bin/python.
+# `make install` creates .venv, and every other target uses it from then on: no activation needed. An environment
+# you activated yourself wins. PYTHON=/path/to/python only chooses the interpreter that starts makefile.py.
 
-PYTHON ?= $(shell command -v python3 2>/dev/null || command -v python 2>/dev/null)
+# Windows make runs commands with cmd.exe (or no shell at all), where `command -v` and /dev/null don't exist, so
+# ask each candidate to run instead. That also skips the Microsoft Store stub, a `python` that runs nothing.
+# `:=` matters: with `?=` the search would run again on every use.
+ifndef PYTHON
+  ifeq ($(OS),Windows_NT)
+    PYTHON := $(or $(if $(shell python -c "print(1)"),python),$(if $(shell py -c "print(1)"),py),$(if $(wildcard .venv/Scripts/python.exe),".venv/Scripts/python.exe"))
+  else
+    PYTHON := $(shell command -v python3 2>/dev/null || command -v python 2>/dev/null)
+  endif
+endif
+ifeq ($(strip $(PYTHON)),)
+  $(error Python 3.10+ was not found on PATH. Install it from https://www.python.org/downloads/ (on Windows, tick "Add python.exe to PATH"), open a new terminal, or run: make PYTHON=/path/to/python)
+endif
+
 ARGS   ?=
 TASK    = @$(PYTHON) makefile.py $@ $(ARGS)
 
@@ -17,10 +31,7 @@ TASK    = @$(PYTHON) makefile.py $@ $(ARGS)
 
 # 🛠️  Setup ------------------------------------------------------------------
 .PHONY: install init doctor providers
-# install runs pip directly so it works before rich (a dev dependency) is installed.
-install:
-	$(PYTHON) -m pip install -e ".[dev]" $(ARGS)
-init doctor providers:
+install init doctor providers:
 	$(TASK)
 
 # 🧪 Quality -----------------------------------------------------------------

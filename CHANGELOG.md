@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **Fixed: `make` works on Windows, and `make install` sets everything up.** Every target failed there with "The system
+  cannot find the path specified". `make install` now creates `.venv` and installs into it, and the other commands use
+  it without activating anything (an environment you activated is used instead). Missing or broken setups say what to run.
 - **Jsonify: the best JSON for any page, and why.** A new tab in the page inspector (`6`, or `s` to run). A model works out
   what the page is, designs the JSON structure that fits it, explains the structure and every field, names the
   alternatives it rejected, and fills it in. No fields to set up: bills, forms, charts, photos, handwriting and prose all

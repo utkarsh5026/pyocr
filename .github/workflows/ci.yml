@@ -33,6 +33,30 @@ jobs:
       - name: Test
         run: pytest -q
 
+  # The documented source install, from a bare checkout: `make` before anything is installed, then with .venv.
+  make:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    defaults:
+      run:
+        # On Windows, cmd without Git's sh.exe is what most people have, and what broke before.
+        shell: ${{ matrix.os == 'windows-latest' && 'cmd' || 'bash' }}
+    env:
+      MAKEFLAGS: ${{ matrix.os == 'windows-latest' && 'SHELL=cmd.exe' || '' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: make
+      - run: make install
+      - run: make
+      - run: make providers
+      - run: make test ARGS="-k makefile"
+
   package:
     runs-on: ubuntu-latest
     steps:

@@ -17,7 +17,8 @@ and export text.
 ## Commands
 
 ```bash
-pip install -e ".[dev]"            # setup
+make install                       # setup: creates .venv, which the other make targets then use by themselves
+pip install -e ".[dev]"            # or: setup in the environment you're in
 ruff check src tests               # lint (must pass; config in pyproject.toml, line length 130)
 ruff check --fix src tests         # autofix import order etc.
 pytest -q                          # all tests; no API keys or network needed

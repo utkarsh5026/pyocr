@@ -6,16 +6,21 @@ Thanks for helping. Issues and pull requests are welcome.
 
 ```bash
 git clone https://github.com/utkarsh5026/pyocr && cd pyocr
-python -m venv .venv && source .venv/bin/activate
-pip install -e ".[dev]"
+make install                         # creates .venv and installs everything into it
 sudo apt-get install tesseract-ocr   # optional; OCR tests are skipped without it
-pytest && ruff check src tests
-pyocr serve
+make check                           # ruff + pytest
+make serve
 ```
 
-The same steps are available as `make install`, `make check` and `make serve`; run `make` for the full, grouped
-list (or `python makefile.py` where `make` isn't available). Extra arguments go through `ARGS`, e.g.
-`make test ARGS="-k compare"`.
+Every `make` command uses `.venv` by itself, on Windows too, unless you activated another environment. Run `make` for
+the full, grouped list; where `make` isn't available, `python makefile.py <task>` does the same. Extra arguments go
+through `ARGS`, e.g. `make test ARGS="-k compare"`.
+
+**VS Code:** `.vscode/` is set up for this repo. Accept the recommended extensions, run the task *pyocr: install*
+(*Terminal > Run Task*), then press F5 to start the app in the debugger. Tests show up in the Testing panel.
+
+To run `pytest`, `ruff` or `pyocr` directly, activate the environment first: `source .venv/bin/activate`
+(Windows: `.venv\Scripts\activate`).
 
 No API keys are needed for the test suite: provider code is exercised against mocked HTTP, and the API tests use a
 fake provider. To try the UI end to end without keys, point the OpenAI-compatible provider at any local server

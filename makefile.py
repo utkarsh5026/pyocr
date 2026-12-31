@@ -9,6 +9,10 @@ interpreter, which paths, what counts as "done") lives in one readable place.
 Each task is a function registered with `@task(...)`, which gives it a category, an emoji and a one-line help
 string. `python makefile.py` (or `make`) with no task prints the grouped help table built from that registry.
 
+`install` puts everything in `.venv`, and later tasks find it there by themselves (`relaunch_in_venv`), so nobody has
+to activate anything. That means this file starts under whatever Python is around, before any dependency exists:
+`install` and `help` must keep working with the standard library alone.
+
 Extra arguments are passed straight through to the underlying tool:
 
     python makefile.py test -k compare          make test ARGS="-k compare"
@@ -35,12 +39,15 @@ try:
     from rich.rule import Rule
     from rich.table import Table
     from rich.text import Text
-except ImportError:  # `make install` works without rich; everything else needs it.
-    print("makefile.py needs 'rich'. Run `make install` (or `pip install -e \".[dev]\"`) first.", file=sys.stderr)
-    sys.exit(1)
+
+    HAVE_RICH = True
+except ImportError:  # Not installed yet: only `install` and a plain `help` run without it (see main).
+    HAVE_RICH = False
 
 ROOT = Path(__file__).resolve().parent
 PY = sys.executable
+MIN_PYTHON = (3, 10)
+VENV_DIRS = (".venv", "venv")  # the first is the one `install` creates
 PKG_INIT = ROOT / "src" / "pyocr_toolkit" / "__init__.py"
 
 # Windows consoles may not be UTF-8: degrade emojis instead of crashing (same trick as the pyocr CLI).
@@ -51,7 +58,7 @@ for _stream in (sys.stdout, sys.stderr):
         except (ValueError, OSError):
             pass
 
-console = Console(highlight=False)
+console = Console(highlight=False) if HAVE_RICH else None
 
 
 # ---------------------------------------------------------------- registry
@@ -79,16 +86,20 @@ class Task:
     help: str
     func: Callable[[list[str]], int]
     example: str = ""
+    needs: str = ""
 
 
 TASKS: dict[str, Task] = {}
 
 
-def task(name: str, category: Category, emoji: str, help: str, example: str = ""):
-    """Register a function as `python makefile.py <name>`. The function gets the extra CLI args, returns an exit code."""
+def task(name: str, category: Category, emoji: str, help: str, example: str = "", needs: str = ""):
+    """Register a function as `python makefile.py <name>`. The function gets the extra CLI args, returns an exit code.
+
+    `needs` is a module the task can't run without; if it's missing, the user is sent to `install`.
+    """
 
     def decorator(func: Callable[[list[str]], int]) -> Callable[[list[str]], int]:
-        TASKS[name] = Task(name, category, emoji, help, func, example)
+        TASKS[name] = Task(name, category, emoji, help, func, example, needs)
         return func
 
     return decorator
@@ -157,39 +168,162 @@ def tesseract_version() -> str | None:
         return "installed (version unknown)"
 
 
+# ---------------------------------------------------------------- 🫧 environment (standard library only)
+def say(message: str = "") -> None:
+    print(message, flush=True)  # flush: keeps our lines in order with the output of child processes
+
+
+def how_to(name: str) -> str:
+    """The command for a task, the way this user runs tasks (make sets MAKELEVEL for its recipes)."""
+    return f"make {name}" if os.environ.get("MAKELEVEL") else f"python makefile.py {name}"
+
+
+def in_environment() -> bool:
+    """Is this Python from a virtualenv or a named conda env, i.e. one the user chose for the project?"""
+    if sys.prefix != sys.base_prefix:
+        return True
+    conda = os.environ.get("CONDA_PREFIX")
+    return bool(conda) and os.environ.get("CONDA_DEFAULT_ENV") != "base" and Path(conda) == Path(sys.prefix)
+
+
+def venv_python(root: Path = ROOT) -> Path | None:
+    """The Python of the project's own virtualenv, if there is one."""
+    for name in VENV_DIRS:
+        for relative in ("Scripts/python.exe", "bin/python"):
+            if (root / name / relative).exists():
+                return root / name / relative
+    return None
+
+
+def relaunch_in_venv(argv: list[str]) -> int | None:
+    """Run the task with the project's virtualenv instead, and return its exit code. None means: carry on here."""
+    python = None if in_environment() else venv_python()
+    if python is None or argv[:1] == ["install"]:  # install picks (and checks) the environment itself
+        return None
+    # Not os.execv: on Windows it returns to the prompt while the task is still running.
+    try:
+        child = subprocess.Popen([str(python), str(ROOT / "makefile.py"), *argv])
+    except OSError as exc:
+        say(f"Could not start {python}: {exc}\nDelete the folder {python.parent.parent} and run: {how_to('install')}")
+        return 1
+    while True:
+        try:
+            return child.wait()
+        except KeyboardInterrupt:  # Ctrl+C reaches the child too: let it shut down and report
+            continue
+
+
+def install(args: list[str]) -> int:
+    """Set up the project: find or create the environment, install into it, then say what to do next."""
+
+    def step(cmd: list[str]) -> bool:
+        try:
+            return subprocess.call(cmd, cwd=ROOT) == 0
+        except OSError as exc:
+            say(str(exc))
+            return False
+
+    def works(*cmd: str) -> bool:
+        try:
+            return subprocess.run([python, *cmd], cwd=ROOT, capture_output=True).returncode == 0
+        except OSError:
+            return False
+
+    existing = None if in_environment() else venv_python()
+    python = str(existing or PY)
+    if existing and not works("-c", "pass"):
+        folder = existing.parent.parent
+        say(f"The virtualenv in {folder} is broken (was its Python removed or upgraded?).")
+        say(f"Delete that folder, then run: {how_to('install')}")
+        return 1
+    if not works("-c", f"import sys; sys.exit(sys.version_info < {MIN_PYTHON})"):
+        say(f"pyocr-toolkit needs Python {MIN_PYTHON[0]}.{MIN_PYTHON[1]} or newer, and {python} is older.")
+        say("Get a newer one from https://www.python.org/downloads/, then run: make install PYTHON=/path/to/python")
+        return 1
+
+    if in_environment():
+        say(f"[1/2] Using the active environment: {sys.prefix}")
+    elif existing:
+        say(f"[1/2] Using the project's virtualenv: {existing.parent.parent}")
+    else:
+        folder = ROOT / VENV_DIRS[0]
+        say(f"[1/2] Creating a virtualenv in {folder} (Python {platform.python_version()})")
+        fresh = not folder.exists()
+        if not step([PY, "-m", "venv", str(folder)]):
+            if fresh:  # a half-made one would be picked up by the next run
+                shutil.rmtree(folder, ignore_errors=True)
+            say("\nCould not create the virtualenv. On Debian/Ubuntu, run: sudo apt install python3-venv")
+            return 1
+        python = str(venv_python())
+        # Python 3.10 can come with a pip too old for editable installs of this project.
+        step([python, "-m", "pip", "install", "--quiet", "--disable-pip-version-check", "--upgrade", "pip"])
+
+    if not works("-m", "pip", "--version"):  # e.g. a virtualenv made by uv
+        step([python, "-m", "ensurepip", "--upgrade"])
+    say("[2/2] Installing pyocr-toolkit and the dev tools (a few minutes the first time)\n")
+    if not step([python, "-m", "pip", "install", "--disable-pip-version-check", "-e", ".[dev]", *args]):
+        say("\nThe install failed; pip's message above says why. Common causes: no network or a proxy, or (on Windows)")
+        say(f"a running `pyocr serve` that locks its files. Then run again: {how_to('install')}")
+        return 1
+
+    say("\nDone. Next:")
+    say(f"  {how_to('serve')}   start the app on http://127.0.0.1:8000")
+    say(f"  {how_to('doctor')}  check OCR and the LLM providers")
+    say(f"  {how_to('help')}    list every command")
+    if not shutil.which("tesseract"):
+        hint = {"Windows": "choco install tesseract (or the UB Mannheim installer)",
+                "Darwin": "brew install tesseract"}.get(platform.system(), "sudo apt install tesseract-ocr")
+        say(f"\nOptional: Tesseract isn't on PATH, so its OCR is off. Everything else works. To add it: {hint}")
+    return 0
+
+
+def plain_help() -> int:
+    """`help` before rich is installed."""
+    say("pyocr-toolkit developer commands")
+    for cat in CATEGORIES:
+        say(f"\n{cat.title}")
+        for t in TASKS.values():
+            if t.category is cat:
+                say(f"  {t.name:<14}{t.help}")
+    say(f"\nNot set up yet. Start with: {how_to('install')}")
+    return 0
+
+
 # ---------------------------------------------------------------- 🛠️ setup
-@task("install", SETUP, "📥", "Install the package in editable mode with dev tools")
+@task("install", SETUP, "📥", "Set everything up: create .venv, install the app and the dev tools")
 def t_install(args: list[str]) -> int:
-    return run([PY, "-m", "pip", "install", "-e", ".[dev]", *args], "pip install -e .[dev]", "📥")
+    return install(args)
 
 
-@task("init", SETUP, "📝", "Write a .env template to the repo root (pyocr init)", "make init ARGS=--force")
+@task("init", SETUP, "📝", "Write a .env template to the repo root (pyocr init)", "make init ARGS=--force",
+      needs="pyocr_toolkit")
 def t_init(args: list[str]) -> int:
     return run([PY, "-m", "pyocr_toolkit", "init", *args], "pyocr init", "📝")
 
 
-@task("doctor", SETUP, "🩺", "Check Tesseract, LLM providers and the data directory")
+@task("doctor", SETUP, "🩺", "Check Tesseract, LLM providers and the data directory", needs="pyocr_toolkit")
 def t_doctor(args: list[str]) -> int:
     return run([PY, "-m", "pyocr_toolkit", "doctor", *args], "pyocr doctor", "🩺")
 
 
-@task("providers", SETUP, "🤖", "List LLM providers and whether each one is configured")
+@task("providers", SETUP, "🤖", "List LLM providers and whether each one is configured", needs="pyocr_toolkit")
 def t_providers(args: list[str]) -> int:
     return run([PY, "-m", "pyocr_toolkit", "providers", *args], "pyocr providers", "🤖")
 
 
 # ---------------------------------------------------------------- 🧪 quality
-@task("lint", QUALITY, "🔍", "Lint with ruff (same command as CI)")
+@task("lint", QUALITY, "🔍", "Lint with ruff (same command as CI)", needs="ruff")
 def t_lint(args: list[str]) -> int:
     return run([PY, "-m", "ruff", "check", "src", "tests", *args], "ruff check", "🔍")
 
 
-@task("fix", QUALITY, "🔧", "Auto-fix safe lint issues (import order, upgrades, ...)")
+@task("fix", QUALITY, "🔧", "Auto-fix safe lint issues (import order, upgrades, ...)", needs="ruff")
 def t_fix(args: list[str]) -> int:
     return run([PY, "-m", "ruff", "check", "--fix", "src", "tests", *args], "ruff check --fix", "🔧")
 
 
-@task("test", QUALITY, "🧪", "Run the test suite (no network or API keys needed)", 'make test ARGS="-k compare"')
+@task("test", QUALITY, "🧪", "Run the test suite (no network or API keys needed)", 'make test ARGS="-k compare"',
+      needs="pytest")
 def t_test(args: list[str]) -> int:
     code = run([PY, "-m", "pytest", "-q", *args], "pytest", "🧪")
     if not shutil.which("tesseract"):
@@ -197,7 +331,7 @@ def t_test(args: list[str]) -> int:
     return code
 
 
-@task("check", QUALITY, "✅", "Lint + tests with a summary: the project's definition of done")
+@task("check", QUALITY, "✅", "Lint + tests with a summary: the project's definition of done", needs="pytest")
 def t_check(args: list[str]) -> int:
     steps = [("🔍", "Lint", lambda: t_lint([])), ("🧪", "Tests", lambda: t_test(args))]
     results: list[tuple[str, str, int, float]] = []
@@ -223,12 +357,13 @@ def t_check(args: list[str]) -> int:
 
 
 # ---------------------------------------------------------------- 🚀 run
-@task("serve", RUN, "🌐", "Start the web app on http://127.0.0.1:8000", 'make serve ARGS="--port 9000 --open"')
+@task("serve", RUN, "🌐", "Start the web app on http://127.0.0.1:8000", 'make serve ARGS="--port 9000 --open"',
+      needs="pyocr_toolkit")
 def t_serve(args: list[str]) -> int:
     return run([PY, "-m", "pyocr_toolkit", "serve", *args], "pyocr serve", "🌐")
 
 
-@task("dev", RUN, "♻️ ", "Start the app with auto-reload on source changes (127.0.0.1:8000)")
+@task("dev", RUN, "♻️ ", "Start the app with auto-reload on source changes (127.0.0.1:8000)", needs="pyocr_toolkit")
 def t_dev(args: list[str]) -> int:
     cmd = [PY, "-m", "uvicorn", "pyocr_toolkit.api:create_app", "--factory", "--reload",
            "--reload-dir", "src", "--host", "127.0.0.1", "--port", "8000", *args]
@@ -245,7 +380,7 @@ def t_site(args: list[str]) -> int:
 # ---------------------------------------------------------------- 📦 build & release
 @task("build", BUILD, "🏗️ ", "Build the wheel and sdist into dist/")
 def t_build(args: list[str]) -> int:
-    if not need_module("build", "pip install build"):
+    if not need_module("build", f'"{PY}" -m pip install build'):
         return 1
     code = run([PY, "-m", "build", *args], "python -m build", "🏗️ ")
     dist = ROOT / "dist"
@@ -410,13 +545,21 @@ def main(argv: list[str] | None = None) -> int:
     name, args = (argv[0], argv[1:]) if argv else ("help", [])
     if name in ("-h", "--help"):
         name = "help"
+    if not HAVE_RICH and name == "help":
+        return plain_help()
+    if not HAVE_RICH and name != "install":
+        say(f"pyocr-toolkit isn't set up yet. Run this first: {how_to('install')}")
+        return 1
     selected = TASKS.get(name)
     if selected is None:
         console.print(f"[red]❌ Unknown task:[/] [bold]{name}[/]\n")
         t_help([])
         return 2
+    if selected.needs and not need_module(selected.needs, how_to("install")):
+        return 1
     return selected.func(args)
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    relaunched = relaunch_in_venv(sys.argv[1:])
+    sys.exit(main() if relaunched is None else relaunched)

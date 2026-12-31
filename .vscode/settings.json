@@ -1,0 +1,37 @@
+{
+  // No interpreter path here: it differs between Windows and Linux/macOS. The Python extension finds the .venv
+  // that `make install` creates; if it picked another one, run "Python: Select Interpreter".
+  "python.analysis.extraPaths": ["src"],
+  "python.testing.pytestEnabled": true,
+  "python.testing.unittestEnabled": false,
+  "python.testing.pytestArgs": ["tests"],
+
+  // This repo lints with ruff but isn't auto-formatted: formatting on save would rewrite whole files.
+  "[python]": {
+    "editor.rulers": [130],
+    "editor.formatOnSave": false,
+    "editor.codeActionsOnSave": {
+      "source.fixAll.ruff": "explicit",
+      "source.organizeImports.ruff": "explicit"
+    }
+  },
+  "[html]": { "editor.formatOnSave": false },
+  "[css]": { "editor.formatOnSave": false },
+  "[javascript]": { "editor.formatOnSave": false },
+  "[makefile]": { "editor.insertSpaces": false },
+
+  // data/ holds the documents you upload: keep them out of search and file watching.
+  "search.exclude": {
+    "data": true,
+    "dist": true
+  },
+  "files.watcherExclude": {
+    "**/.venv/**": true,
+    "**/data/**": true
+  },
+  "files.exclude": {
+    "**/__pycache__": true,
+    "**/.pytest_cache": true,
+    "**/.ruff_cache": true
+  }
+}

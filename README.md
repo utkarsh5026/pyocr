@@ -328,14 +328,14 @@ The Help page explains each of these in more depth.
 
 ```bash
 git clone https://github.com/utkarsh5026/pyocr && cd pyocr
-pip install -e ".[dev]"
-pytest              # LLM providers are tested against mocked HTTP: no keys, no network
-ruff check src tests
-pyocr serve
+make install        # creates .venv and installs everything into it
+make serve          # starts the app on http://127.0.0.1:8000
+make check          # lint + tests: no API keys, no network
 ```
 
-Or use the task runner: `make` lists every developer command grouped by category (`make install`, `make check`,
-`make dev` for auto-reload, `make docker-up`, ...). Without `make` (e.g. on Windows), run `python makefile.py <task>`.
+This works the same on Linux, macOS and Windows, and there is no virtualenv to activate: every `make` command finds
+`.venv` by itself (an environment you activated yourself is used instead). `make` alone lists every command. No `make`?
+Run `python makefile.py install`, `python makefile.py serve`, and so on.
 
 See [CONTRIBUTING.md](https://github.com/utkarsh5026/pyocr/blob/main/CONTRIBUTING.md) for the code layout and how to add a provider.
 

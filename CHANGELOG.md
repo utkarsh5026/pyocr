@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.9.0 - 2026-12-31
+
 - **Simpler structured-data setup.** *Fields to extract* is now one row: the preset, then **Edit fields** and
   **✨ Describe** buttons that open the field editor or the plain-words drafter below it, one at a time. The editor
   has three tabs, *Fields*, *JSON* and *Example* (the example output used to sit under the editor). Field rows are
@@ -29,6 +31,9 @@
   `ALLOWED_HOSTS` setting; until then you get a 403 that says so. A name passed to `pyocr serve --host` works as is.
 - **A bad zip no longer fails the whole upload.** A zip that is broken or over the limits is listed under `skipped` and
   the other files come in. `POST /api/uploads` therefore answers 201 instead of 400 for it.
+- **Fixed:** on Windows, deleting a document that is still in use now says so and leaves it untouched, instead of failing
+  partway through.
+- One new setting, `ALLOWED_HOSTS`. LLM prompts and cache keys are unchanged, so existing results stay valid.
 
 ## 0.8.0 - 2026-11-28
 

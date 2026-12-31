@@ -1,0 +1,120 @@
+{
+  // These run makefile.py directly, so they work without `make` (e.g. on Windows).
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "pyocr: install",
+      "type": "process",
+      "command": "${command:python.interpreterPath}",
+      "args": [
+        "makefile.py",
+        "install"
+      ],
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "problemMatcher": []
+    },
+    {
+      "label": "pyocr: dev server (auto-reload)",
+      "type": "process",
+      "command": "${command:python.interpreterPath}",
+      "args": [
+        "makefile.py",
+        "dev"
+      ],
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "problemMatcher": [],
+      "isBackground": true
+    },
+    {
+      "label": "pyocr: check (lint + tests)",
+      "type": "process",
+      "command": "${command:python.interpreterPath}",
+      "args": [
+        "makefile.py",
+        "check"
+      ],
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "problemMatcher": [],
+      "group": {
+        "kind": "test",
+        "isDefault": true
+      }
+    },
+    {
+      "label": "pyocr: test",
+      "type": "process",
+      "command": "${command:python.interpreterPath}",
+      "args": [
+        "makefile.py",
+        "test"
+      ],
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "problemMatcher": [],
+      "group": "test"
+    },
+    {
+      "label": "pyocr: lint",
+      "type": "process",
+      "command": "${command:python.interpreterPath}",
+      "args": [
+        "makefile.py",
+        "lint"
+      ],
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "problemMatcher": []
+    },
+    {
+      "label": "pyocr: fix lint",
+      "type": "process",
+      "command": "${command:python.interpreterPath}",
+      "args": [
+        "makefile.py",
+        "fix"
+      ],
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "problemMatcher": []
+    },
+    {
+      "label": "pyocr: doctor",
+      "type": "process",
+      "command": "${command:python.interpreterPath}",
+      "args": [
+        "makefile.py",
+        "doctor"
+      ],
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "problemMatcher": []
+    },
+    {
+      "label": "pyocr: build wheel",
+      "type": "process",
+      "command": "${command:python.interpreterPath}",
+      "args": [
+        "makefile.py",
+        "build"
+      ],
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "problemMatcher": [],
+      "group": {
+        "kind": "build",
+        "isDefault": true
+      }
+    }
+  ]
+}

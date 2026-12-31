@@ -16,6 +16,9 @@ Every `make` command uses `.venv` by itself, on Windows too, unless you activate
 the full, grouped list; where `make` isn't available, `python makefile.py <task>` does the same. Extra arguments go
 through `ARGS`, e.g. `make test ARGS="-k compare"`.
 
+**VS Code:** `.vscode/` is set up for this repo. Accept the recommended extensions, run the task *pyocr: install*
+(*Terminal > Run Task*), then press F5 to start the app in the debugger. Tests show up in the Testing panel.
+
 To run `pytest`, `ruff` or `pyocr` directly, activate the environment first: `source .venv/bin/activate`
 (Windows: `.venv\Scripts\activate`).
 

@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import abc
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from ..config import env_status
 from ..jsonfile import clean_text
@@ -25,6 +25,10 @@ class ProviderError(Exception):
 
 class ProviderNotConfigured(ProviderError):
     pass
+
+
+class SchemaRejected(ProviderError):
+    """The provider refused the output schema itself (too large or complex for it), not the page."""
 
 
 @dataclass
@@ -73,6 +77,12 @@ class TranscriptionResult:
     output_tokens: int | None = None
     stop_reason: str | None = None
     warnings: list[str] = field(default_factory=list)
+
+
+def request_error(message: str, status: int | None, req: TranscriptionRequest) -> ProviderError:
+    """The error for a failed call; :class:`SchemaRejected` when a 400 is about the output schema."""
+    rejected = status == 400 and req.output_schema is not None and "schema" in message.lower()
+    return (SchemaRejected if rejected else ProviderError)(message)
 
 
 class Provider(abc.ABC):
@@ -134,7 +144,15 @@ class Provider(abc.ABC):
         if not model:
             raise ProviderError(f"no model given for {self.label}")
         t0 = time.perf_counter()
-        result = await self._transcribe(req, model)
+        try:
+            result = await self._transcribe(req, model)
+        except SchemaRejected:
+            # Every provider caps how complex a schema it enforces, in ways that can't be computed up front
+            # (and some OpenAI-compatible servers enforce none). Spelling the schema out still works.
+            result = await self._transcribe(
+                replace(req, system_prompt=req.system_with_schema(), output_schema=None), model)
+            result.warnings.insert(0, "the provider couldn't enforce this schema, so it was given in the prompt; "
+                                      "check the fields")
         result.text = clean_text(result.text)
         result.latency_ms = round((time.perf_counter() - t0) * 1000, 1)
         return result

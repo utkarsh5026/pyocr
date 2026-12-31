@@ -456,6 +456,24 @@ class OpenDocument:
             results.append(data)
         return sorted(results, key=lambda r: r.get("created_at", 0), reverse=True)
 
+    # -- Jsonify designs (see jsonify.py) -------------------------------------
+    # Only the structure and its reasons live here; the values are an ordinary LLM result, found through the
+    # schema's cache key. The page a design was made from matters, so designs are stored per page.
+    def _design_dir(self, number: int) -> Path:
+        return self.folder / "jsonify" / str(int(number))
+
+    def save_design(self, number: int, key: str, design: dict[str, Any]) -> None:
+        write_json(self._writable(self._design_dir(number)) / f"{key}.json", design, indent=1)
+
+    def load_design(self, number: int, key: str) -> dict[str, Any] | None:
+        return read_cache(self._design_dir(number) / f"{key}.json", "schema", "fields", "provider", "requested_model")
+
+    def list_designs(self, number: int) -> list[dict[str, Any]]:
+        """This page's designs, newest first."""
+        designs = [{**d, "key": path.stem} for path in self._design_dir(number).glob("*.json")
+                   if (d := self.load_design(number, path.stem)) is not None]
+        return sorted(designs, key=lambda d: d.get("created_at", 0), reverse=True)
+
     # -- corrected text (reviewed by a person) --------------------------------
     # A person's verdict on what the page says, built on the Compare page's
     # Review panel. It is the only source that is ground truth rather than a

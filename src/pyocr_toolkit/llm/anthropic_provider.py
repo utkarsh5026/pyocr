@@ -9,7 +9,7 @@ import anthropic
 
 from ..config import Settings
 from . import catalog
-from .base import Provider, ProviderError, TranscriptionRequest, TranscriptionResult
+from .base import Provider, ProviderError, TranscriptionRequest, TranscriptionResult, request_error
 
 # Models that accept the server-side refusal fallback (``fallbacks``). When a
 # safety classifier declines a page (rare, but it happens with e.g. scanned
@@ -140,7 +140,7 @@ class _ClaudeBase(Provider):
         except anthropic.RateLimitError as exc:
             raise ProviderError(f"{self.label}: rate limited, try again shortly") from exc
         except anthropic.APIStatusError as exc:
-            raise ProviderError(f"{self.label}: API error {exc.status_code}: {exc.message}") from exc
+            raise request_error(f"{self.label}: API error {exc.status_code}: {exc.message}", exc.status_code, req) from exc
         except anthropic.APIConnectionError as exc:
             raise ProviderError(f"{self.label}: connection error: {exc}") from exc
 

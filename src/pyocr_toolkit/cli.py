@@ -9,6 +9,7 @@
     pyocr extract FILE --engine llm -p anthropic --pages 1-3 --format jsonl -o out.jsonl
     pyocr extract FILE --engine ocr --ocr-engine easyocr      (or --engine ocr:easyocr)
     pyocr extract FILE --engine native:pypdf                  text layer as pypdf reads it
+    pyocr jsonify FILE --page 3      work out the best JSON structure for any page, say why, and fill it in
     pyocr compare FILE -p openai     per-page OCR/native error rate against an LLM
     pyocr import a.pdf b.pdf scans.zip [--workspace NAME]
                                      add files (zips unpacked, folders walked) to the library as one workspace
@@ -319,6 +320,51 @@ async def _extract(args: argparse.Namespace) -> int:
     return 0
 
 
+async def _jsonify(args: argparse.Namespace) -> int:
+    """The JSON goes to stdout (or ``-o``) and the reasons to stderr, so the output can be piped."""
+    from .service import parse_pages
+
+    _, services = _services()
+    doc = _load_document(args.file)
+    page = parse_pages(str(args.page), doc.meta.page_count)[0]
+    res = await services.jsonify_page(doc, page, args.provider, args.model, args.preprocess or "", args.goal,
+                                      fill=not args.schema_only)
+
+    def say(text: str = "") -> None:
+        print(text, file=sys.stderr)
+
+    say(f"Page {page + 1}: {res['page_type']} (confidence: {res['confidence']})")
+    say(f"  {res['summary']}\n\nWhy this structure\n  {res['reasoning']}")
+    if res["fields"]:
+        say("\nFields")
+        for f in res["fields"]:
+            say(f"  {f['path']} ({f['type']})" + (f": {f['reason']}" if f["reason"] else ""))
+    for a in res["alternatives"]:
+        say(f"\nNot chosen: {a['structure']}\n  {a['why_not']}")
+    result = res["result"]
+    for warning in [*res["caveats"], *res["warnings"], *(result["warnings"] if result else []),
+                    *(f"{e['path']}: {e['message']}" for e in (result["data_errors"] if result else []))]:
+        say(f"  ⚠ {warning}")
+    if check := res["coverage"]:
+        say(f"\n{check['percent']}% of the words in {check['source_label']} are in the JSON")
+        for text in check["missing"]:
+            say(f"  left out: {text}")
+        for v in check["unsupported"]:
+            say(f"  not in the page's text: {v['path']} = {v['value']}")
+    say()
+    if args.full:
+        out = {k: res[k] for k in ("page_type", "summary", "reasoning", "confidence", "contents", "schema", "fields",
+                                   "alternatives", "caveats", "coverage")}
+        out = {"page": page + 1, **out, "data": result["data"] if result else None}
+    else:
+        out = res["schema"] if args.schema_only else result["data"] if result else None
+    _write_output(json.dumps(out, ensure_ascii=False, indent=2), args.output)
+    if result and result["data"] is None:
+        say("the model's reply for the values wasn't usable JSON; try again or use another model")
+        return 1
+    return 0
+
+
 async def _compare(args: argparse.Namespace) -> int:
     from . import compare
     from .service import LLMSpec, parse_pages
@@ -407,6 +453,18 @@ def build_parser() -> argparse.ArgumentParser:
     e.add_argument("--format", choices=["txt", "md", "json", "jsonl"], default="txt")
     e.add_argument("-o", "--output", type=Path, default=None, help="file to write (default: stdout)")
     e.set_defaults(func=lambda a: asyncio.run(_extract(a)))
+
+    j = sub.add_parser("jsonify", help="work out the best JSON structure for any page, say why, and fill it in")
+    j.add_argument("file", type=Path)
+    j.add_argument("--page", type=int, default=1, help="1-based page number (default 1)")
+    j.add_argument("-p", "--provider", default="anthropic")
+    j.add_argument("-m", "--model", default=None)
+    j.add_argument("--goal", default="", help="what the data is for, e.g. 'load it into our accounting system'")
+    j.add_argument("--schema-only", action="store_true", help="design the structure (JSON Schema) without filling it")
+    j.add_argument("--full", action="store_true", help="output the reasons, schema and checks along with the data")
+    j.add_argument("--preprocess", default=None, metavar="SPEC", help=PREPROCESS_HELP)
+    j.add_argument("-o", "--output", type=Path, default=None, help="file to write (default: stdout)")
+    j.set_defaults(func=lambda a: asyncio.run(_jsonify(a)))
 
     m = sub.add_parser("import", help="add files, folders, .zip archives, s3:// paths or https:// links as one workspace")
     m.add_argument("files", nargs="+", metavar="FILE|FOLDER|s3://bucket/key|s3://bucket/folder/|https://...")

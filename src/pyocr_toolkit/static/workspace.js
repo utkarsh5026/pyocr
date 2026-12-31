@@ -26,6 +26,7 @@ const state = {
   preLabel: "",
   adjustOpen: false,
   peek: false,           // "hold to compare" is showing the original
+  focusBoxes: [],        // word boxes of the Jsonify value being pointed out on the page
   editedUrl: null,       // object URL of the adjusted image currently shown
   editedInfo: null,      // {bytes, mime, w, h} of that image
   origInfo: {},          // page -> {bytes, mime, w, h} of the unadjusted LLM image
@@ -126,6 +127,7 @@ async function gotoPage(n) {
 
   $("#cmp-metrics").innerHTML = "";
   $("#cmp-diff").innerHTML = "";
+  guard(jsonifyTab.load)(n);
   if ($("#native-libraries")) $("#native-libraries").hidden = true;
   $("#cmp-legend").hidden = true;
   $("#ab-summary").hidden = true;
@@ -317,6 +319,7 @@ function renderLlmSetup() {
   $("#llm-setup-summary").innerHTML = `<span title="${esc(p.label)}">${logoHtml(p.brand, "sm")}</span>` +
     `<b>${esc(model)}</b> · ${esc(prompt)}` + (state.pre ? ` · <span class="badge accent">${esc(state.preLabel || "adjusted image")}</span>` : "") +
     (p.configured ? "" : ' · <span class="warn">not configured</span>');
+  jsonifyTab.renderModel(p, model);
   if (!p.configured) root.open = true;  // nothing can run until it is set up: show why
 }
 
@@ -459,8 +462,8 @@ function drawHighlights() {
   const layer = $("#highlight-layer");
   layer.innerHTML = "";
   const hits = state.searchHits[state.page], p = state.pages[state.page];
-  if (!hits || !p) return;
-  for (const [kind, boxes] of [["native", hits.native], ["ocr", hits.ocr]]) {
+  if (!p) return;
+  for (const [kind, boxes] of [["native", hits?.native], ["ocr", hits?.ocr], ["focus", state.focusBoxes]]) {
     for (const [x0, y0, x1, y1] of boxes || []) {
       const d = document.createElement("div");
       d.className = kind;
@@ -922,19 +925,21 @@ function wire() {
     });
   });
 
+  jsonifyTab.wire();
   $("#toggle-pages").addEventListener("click", () => togglePane("pages"));
   $("#toggle-panel").addEventListener("click", () => togglePane("panel"));
   restorePanes();
 
   document.addEventListener("keydown", (e) => {
     if (["INPUT", "TEXTAREA", "SELECT"].includes(e.target.tagName) || e.metaKey || e.ctrlKey || e.altKey) return;
-    const tabs = { 1: "native", 2: "ocr", 3: "llm", 4: "compare", 5: "side" };
+    const tabs = { 1: "native", 2: "ocr", 3: "llm", 4: "compare", 5: "side", 6: "jsonify" };
     if (e.key === "ArrowRight" || e.key === "j") gotoPage(state.page + 1);
     else if (e.key === "ArrowLeft" || e.key === "k") gotoPage(state.page - 1);
     else if (e.key === "/") { e.preventDefault(); $("#search-input").focus(); }
     else if (tabs[e.key]) switchTab(tabs[e.key]);
     else if (e.key === "t") { switchTab("llm"); guard(() => runLlm(false))(); }
     else if (e.key === "o") { switchTab("ocr"); guard(() => runOcr(false))(); }
+    else if (e.key === "s") { switchTab("jsonify"); guard(() => jsonifyTab.run(false))(); }
     else if (e.key === "e") toggleAdjust();
     else if (e.key === "m" && $$("[data-md-toggle]").some((b) => b.offsetParent)) toggleMarkdownView();
     else if (e.key === "[") togglePane("pages");
@@ -961,6 +966,7 @@ function wire() {
     state.pages = await api(docUrl("/pages"));
     renderPageList();
     if (location.hash === "#llm") switchTab("llm");
+    if (location.hash === "#jsonify") switchTab("jsonify");
     if (location.hash === "#compare") switchTab("compare");
     else if (!location.hash && localStorage.getItem("pyocr.sideBySide") === "1") switchTab("side");
     await gotoPage(Math.min(state.page, state.pages.length - 1));

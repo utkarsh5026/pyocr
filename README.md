@@ -41,6 +41,8 @@ Then you can:
 
 - **Extract** page by page, a range like `1-5,9`, or the whole document, as background jobs
 - **Compare** any two sources: character and word error rate (CER/WER), word-level diffs, a per-page chart
+- **Jsonify** any page: a model works out the JSON structure that fits it best, explains why, field by field, and fills
+  it in; a free check shows what was left out and which values aren't in the page's text
 - **Search** across every document and every source at once
 - **Export** clean text as TXT, Markdown, JSON or JSONL for your pipeline, or every source at once as JSON, CSV,
   Markdown, JSONL or a ZIP
@@ -138,7 +140,7 @@ Everything you upload and extract is stored in `./data` (change it with `DATA_DI
 | **Library** `/documents` | Document cards showing native / OCR / LLM coverage and how many pages still have no text. Filter by status, workspace or name; delete. |
 | **Workspaces** `/workspaces` | Named groups of documents. Uploading several files or a `.zip` offers to create one, with suggested names (from the file names, or `adjective-scientist` like `festive-albattani`). Open one to rename it, add files or remove documents. |
 | **Overview** `/documents/{id}` | Every *source* (engine + model + prompt) with coverage and token usage; read or export it; running jobs; page thumbnails. The **Extract** button in the document header (or `x`) opens a side panel to start background extraction (any OCR engine or LLM) for all pages or a range such as `1-5,9`, typed or picked on a clickable page map; *More options* holds image preprocessing, pages per LLM request and re-running. |
-| **Pages** (page inspector) `/documents/{id}/pages/{n}` | Page image next to native, OCR and LLM text; run OCR or an LLM on just this page; a *Diff* view; a *Columns* view with all three texts in synced columns; search hits drawn on the image; Markdown transcriptions rendered as a formatted page, or as source; *Adjust* to preprocess the image the LLM receives (filters, fine-tuning, crop/rotate) and A/B it against the original. Keyboard: `←/→`, `/`, `1-5`, `t`, `o`, `e`, `m`. |
+| **Pages** (page inspector) `/documents/{id}/pages/{n}` | Page image next to native, OCR and LLM text; run OCR or an LLM on just this page; a *Diff* view; a *Columns* view with all three texts in synced columns; search hits drawn on the image; *Jsonify* turns any page (bill, form, chart, photo, prose) into JSON with a structure designed for it, the reasons, and a check against the page's text; Markdown transcriptions rendered as a formatted page, or as source; *Adjust* to preprocess the image the LLM receives (filters, fine-tuning, crop/rotate) and A/B it against the original. Keyboard: `←/→`, `/`, `1-6`, `t`, `o`, `s`, `e`, `m`. |
 | **Full text** `/documents/{id}/text` | Read the whole document from one source, optionally beside the page images, with Markdown rendered; find, copy, download. |
 | **Compare** `/documents/{id}/compare` | Score source B against source A on every page: document-level CER/WER (plus WER in any order, which ignores reading order), word errors split into misread / missed / added, how many numbers (amounts, dates, IDs) were read exactly, a clickable CER-per-page chart, and an aligned side-by-side diff of the selected page with a breakdown of its errors by kind (opens on the worst page). **All sources** votes three or more sources into a word-by-word consensus and scores each against it, so you don't need to know which one is right; close calls are marked for review. **Review & correct** shows the page image next to the text, highlights each disputed word on it, and saves your choices as a *Corrected* source: ground truth to score every engine against. Works for OCR vs LLM, native vs LLM, or **model vs model**. |
 | **Search** `/search` | Search all documents at once. |
@@ -223,6 +225,7 @@ pyocr extract born-digital.pdf --engine native              # embedded text only
 pyocr extract born-digital.pdf --engine native:pypdf        # the same text layer as pypdf reads it
 pyocr compare scan.pdf -p openai -m gpt-6.2-sol                   # per-page OCR / native CER vs an LLM
 pyocr extract scan.pdf -p anthropic --preprocess 'gray;auto;contrast=1.5'  # adjust the image first (or a preset: clean, bw, ...)
+pyocr jsonify anything.pdf --page 3 --goal "track prices"   # design the best JSON for a page, say why, fill it in
 pyocr extract invoice.pdf -p anthropic --mode extract --schema invoice --format json  # fields, not text (or a JSON Schema file)
 pyocr import a.pdf b.pdf scans.zip folder/ -w invoices      # add many files as one workspace (zips unpacked)
 pyocr import s3://my-bucket/scans/2024/ -w scans-2024      # every PDF/image/zip under an S3 folder (see below)

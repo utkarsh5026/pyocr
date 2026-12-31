@@ -10,6 +10,7 @@
   <a href="#engines">The three text sources</a>
   <a href="#prompts">LLM prompts</a>
   <a href="#extract">Structured data</a>
+  <a href="#jsonify">Jsonify</a>
   <a href="#metrics">Comparing: CER &amp; WER</a>
   <a href="#workflows">Typical workflows</a>
   <a href="#export">Export &amp; GenAI pipelines</a>
@@ -53,7 +54,7 @@
     request and re-running pages that are already done; its summary line shows what they are set to.</dd>
   <dt>Document → Pages</dt><dd>The page inspector. The page image in the middle, with page and zoom controls floating at its foot;
     on the right, the page's text from one source at a time (Native, with a choice of PDF library; OCR, with a choice of engine;
-    LLM), plus two views: <i>Diff</i> (word diff and error rates between two sources) and <i>Columns</i> (all three texts side by side).
+    LLM), <a href="#jsonify"><i>Jsonify</i></a> to turn the page into JSON, plus two views: <i>Diff</i> (word diff and error rates between two sources) and <i>Columns</i> (all three texts side by side).
     Search hits are drawn on the image. Run OCR or an LLM on just this page.</dd>
   <dt>Document → Full text</dt><dd>The whole document from one source, page by page, optionally next to the page images. Find-in-text, copy and download.</dd>
   <dt>Document → Compare</dt><dd>Pick a reference (A) and a candidate (B). You get the whole-document error rates, the word errors split into misread / missed / added, how many numbers were read exactly, a per-page CER chart (click a bar to open that page) and the selected page's text side by side, with words only in A and only in B highlighted. Above the diff, a <a href="#error-kinds">breakdown</a> says what kind of mistakes the page has. It opens on the worst page.
@@ -210,6 +211,29 @@
 <p>Optional fields in your own schema become nullable, every object is closed (<code>additionalProperties: false</code>)
   and <code>$ref</code>s are inlined, because that is what providers' strict modes accept. Recursive schemas aren't
   supported.</p>
+
+<h2 id="jsonify">Jsonify: the best JSON for any page</h2>
+<p>Structured data needs you to know the fields. <b>Jsonify</b> (on the page inspector, or press <kbd>s</kbd>) is for a page
+  nobody has described yet: a bill, a form, a chart, a photo, handwriting, an exam, plain prose. It makes two model calls:</p>
+<ol>
+  <li><b>Design.</b> The model works out what the page is, lists what is on it, and designs a JSON structure of any shape
+    that fits. It says why, for the structure as a whole and for every field, and names the alternatives it rejected.</li>
+  <li><b>Fill.</b> The page is run through that structure like any structured extraction, so the values follow the schema.</li>
+</ol>
+<ul>
+  <li><b>Say what it's for</b> (optional): “load into our accounting system” and “compare prices over the years” lead to
+    different structures of the same page.</li>
+  <li><b>Result / Why / JSON / Schema</b> are four views of one answer. Click a value, or the words quoted in <i>Why</i>, to see
+    them outlined on the page (scans need OCR first, for word positions).</li>
+  <li><b>The check costs nothing.</b> The JSON is compared with the page's own text (your corrected text, else the text layer,
+    else OCR): how many of its words made it in, what was left out, and which values contain something that isn't in that
+    text, such as a misread amount. On charts and photos such values are normal, because they are read off or described.</li>
+  <li><b>Run on all pages</b> fills the same structure in from every page as a background job, for documents whose pages are
+    alike. <b>Edit fields</b> opens it in the field editor to make it your own schema.</li>
+  <li>Both steps are stored. The values are an ordinary LLM source, so they show in the LLM tab, search and exports.</li>
+  <li>A completely blank page is recognised without calling a model. If a reply hits the output limit, everything up to the
+    last complete value is kept, and the result says so.</li>
+</ul>
 
 <h2 id="preprocess">Adjusting the image before the LLM sees it</h2>
 <p>A vision model never sees your PDF, only the pixels it is sent. So the pixels are part of the experiment: a grey
@@ -428,6 +452,8 @@ pyocr extract FILE --engine ocr:paddleocr             # another OCR engine (`pyo
 pyocr extract FILE --engine native --format md        # embedded text layer only
 pyocr extract FILE --engine native:pdfplumber         # the text layer as another PDF library reads it
 pyocr libraries                                       # which PDF libraries are installed
+pyocr jsonify FILE --page 3                           # the best JSON for any page to stdout, the reasons to stderr
+pyocr jsonify FILE --schema-only -o schema.json       # only the structure, e.g. for `extract --mode extract --schema`
 pyocr compare FILE -p openai -m gpt-6.2-sol                 # per-page OCR/native error rate vs an LLM
 pyocr extract FILE --preprocess clean                 # adjust the image first (a preset or e.g. 'gray;auto;contrast=1.5')
 pyocr import a.pdf b.pdf scans.zip folder/ -w "Q3"    # add many files as one workspace (zips unpacked)
@@ -456,7 +482,8 @@ GET  /api/documents/{id}/consensus?sources=native,ocr,llm:KEY   vote sources int
 GET  /api/documents/{id}/pages/{n}/consensus?sources=…          one page, with the word-by-word alignment and word boxes
 PUT  /api/documents/{id}/pages/{n}/corrected     {"text": "…"} save a page's corrected text (GET reads it, DELETE removes it)
 GET  /api/leaderboard?workspace=ID&amp;reference=auto   rank every source across documents
-POST /api/documents/{id}/pages/{n}/llm           transcribe one page (0-based n)</pre>
+POST /api/documents/{id}/pages/{n}/llm           transcribe one page (0-based n)
+POST /api/documents/{id}/pages/{n}/jsonify       {"provider":"anthropic","goal":"…"} design the best JSON, explain it, fill it (GET lists)</pre>
 
 <h2 id="data">Data and privacy</h2>
 <ul>
@@ -485,9 +512,10 @@ POST /api/documents/{id}/pages/{n}/llm           transcribe one page (0-based n)
   <tr><td colspan="2"><b>Page inspector</b></td></tr>
   <tr><td><kbd>←</kbd> / <kbd>→</kbd> or <kbd>k</kbd> / <kbd>j</kbd></td><td>previous / next page</td></tr>
   <tr><td><kbd>/</kbd></td><td>focus the search box</td></tr>
-  <tr><td><kbd>1</kbd>–<kbd>5</kbd></td><td>switch view (Native, OCR, LLM, Diff, Columns). <i>Columns</i> widens the text panel and shows all three texts in columns that scroll together; it stays on until you pick another view.</td></tr>
+  <tr><td><kbd>1</kbd>–<kbd>6</kbd></td><td>switch view (Native, OCR, LLM, Diff, Columns, Jsonify). <i>Columns</i> widens the text panel and shows all three texts in columns that scroll together; it stays on until you pick another view.</td></tr>
   <tr><td><kbd>t</kbd></td><td>transcribe the page with the selected LLM</td></tr>
   <tr><td><kbd>o</kbd></td><td>run OCR on the page</td></tr>
+  <tr><td><kbd>s</kbd></td><td>Jsonify the page: design its JSON structure and fill it in</td></tr>
   <tr><td><kbd>e</kbd></td><td>open or close <i>Adjust</i> (image preprocessing for the LLM)</td></tr>
   <tr><td><kbd>m</kbd></td><td>Markdown text: switch between the rendered page and its source</td></tr>
   <tr><td><kbd>[</kbd> / <kbd>]</kbd></td><td>hide or show the page list / the text panel (also the buttons at the top

@@ -267,6 +267,23 @@ def test_gemini_structured_output_config():
     assert seen["config"].response_json_schema is None
 
 
+def test_claude_schema_too_complex_is_sent_in_the_prompt():
+    """Claude's limit on compiled schemas can't be known up front; the page must still get done."""
+    bodies = []
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        bodies.append(json.loads(request.content))
+        if "format" in bodies[-1].get("output_config", {}):
+            return httpx2.Response(400, json={"type": "error", "error": {
+                "type": "invalid_request_error", "message": "Schema is too complex for compilation."}})
+        return httpx2.Response(200, content=_claude_stream("{}", "claude-opus-5-5"),
+                               headers={"content-type": "text/event-stream"})
+
+    result = asyncio.run(_claude_provider("claude-opus-5-5", handler).transcribe(EXTRACT_REQ))
+    assert len(bodies) == 2 and "JSON Schema" in bodies[1]["system"]
+    assert result.text == "{}" and "couldn't enforce this schema" in result.warnings[0]
+
+
 def test_text_only_requests_send_no_image():
     import httpx
 

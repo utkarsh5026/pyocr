@@ -912,6 +912,7 @@ body.app .topbar { position: static; }
 #highlight-layer { position: absolute; inset: 0; pointer-events: none; }
 #highlight-layer div { position: absolute; background: var(--hl); outline: 1px solid rgba(230, 150, 0, .9); border-radius: 2px; }
 #highlight-layer div.ocr { background: var(--hl-ocr); outline-color: rgba(40, 110, 230, .9); }
+#highlight-layer div.focus { background: transparent; outline: 2px solid var(--accent); outline-offset: 2px; }
 
 /* Adjust image: preprocessing editor above the page (workspace.js "adjust image") */
 .badge.accent { color: var(--accent); background: var(--accent-soft); }
@@ -1412,3 +1413,38 @@ details.menu > div button .icon { width: 14px; height: 14px; }
 #import-result ul { margin: 6px 0 0; padding-left: 18px; max-height: 150px; overflow: auto; }
 #import-result .warn { color: var(--warn); }
 @media (max-width: 560px) { .import-target-row { grid-template-columns: 1fr; } }
+
+/* Jsonify tab (jsonify.js): the structure a model designed for the page, why, and the filled-in values */
+.jz-form { display: flex; gap: 8px; }
+.jz-form input { flex: 1; min-width: 0; }
+.jz-form .btn { flex: none; }
+#jz-pick { flex: 0 1 260px; }
+.jz-out { display: flex; flex-direction: column; gap: 10px; font-size: 13.5px; line-height: 1.55; }
+.jz-out p { margin: 0; }
+.jz-empty { padding: 28px 12px; text-align: center; display: flex; flex-direction: column; gap: 8px; }
+.jz-head { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; }
+.jz-head h3 { margin: 0; font-size: 17px; }
+.jz-why { padding: 10px 12px; border-radius: var(--radius); background: var(--accent-soft); }
+.jz-check summary { cursor: pointer; }
+.jz-check details p, details.jz-check p { margin-top: 6px; }
+.jz-bar { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; }
+.jz-bar .mini-tabs { margin: 0; }
+.jz-body { min-width: 0; }
+.jz-body pre.code { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.jz-body h4 { margin: 14px 0 4px; font-size: 13px; }
+.jz-body ul:not([class]) { margin: 0; padding-left: 18px; }
+.jz-group { margin: 0; }
+.jz-group > div { display: grid; grid-template-columns: minmax(90px, 32%) 1fr; gap: 10px; padding: 6px 0; border-bottom: 1px solid var(--border); }
+.jz-group > div:last-child { border-bottom: 0; }
+.jz-group > .wide { display: block; }
+.jz-group > .wide > dd { margin-top: 4px; padding-left: 10px; border-left: 2px solid var(--border); }
+.jz-group dt { color: var(--muted); font-size: 12.5px; }
+.jz-group dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+.jz-card { position: relative; margin-bottom: 8px; padding: 6px 10px 6px 34px; border: 1px solid var(--border); border-radius: var(--radius); }
+.jz-n { position: absolute; left: 11px; top: 12px; color: var(--subtle); font-size: 12px; }
+.jz-list { margin: 0; padding-left: 16px; }
+.jz-spot { all: unset; cursor: pointer; white-space: pre-wrap; border-radius: 3px; }
+.jz-spot:hover { background: var(--hl); }
+.jz-spot:focus-visible { outline: 2px solid var(--accent); }
+.jz-fields { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
+.jz-fields li { margin-left: calc(var(--d) * 14px); padding-left: 10px; border-left: 2px solid var(--border); }

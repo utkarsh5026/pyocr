@@ -435,6 +435,44 @@ def parse_reply(text: str) -> tuple[Any, str | None]:
     return None, "the reply contains no JSON object"
 
 
+def salvage(text: str) -> Any:
+    """The complete part of a JSON reply that was cut off mid-way, or ``None``.
+
+    A dense page can hit the model's output limit. Everything up to the last finished value is good data that
+    was paid for, so close the open brackets there; the half-written value is dropped, never guessed.
+    """
+    start = text.find("{")
+    closers: list[str] = []
+    cut: tuple[int, str] | None = None  # where the text can end, and the brackets that then close it
+    in_string = escaped = False
+    for i in range(max(start, 0), len(text)) if start != -1 else ():
+        c = text[i]
+        if in_string:
+            if escaped:
+                escaped = False
+            elif c == "\\":
+                escaped = True
+            elif c == '"':
+                in_string = False
+            continue
+        if c == '"':
+            in_string = True
+        elif c in "{[":
+            closers.append("}" if c == "{" else "]")
+            cut = i + 1, "".join(reversed(closers))
+        elif c in "}]" and closers:
+            closers.pop()
+            cut = i + 1, "".join(reversed(closers))
+        elif c == ",":
+            cut = i, "".join(reversed(closers))
+    if cut is None:
+        return None
+    try:
+        return _loads(text[start:cut[0]] + cut[1])
+    except ValueError:
+        return None
+
+
 def _type_ok(value: Any, t: str) -> bool:
     if t == "null":
         return value is None
@@ -643,6 +681,11 @@ def _fields(schema: dict[str, Any], path: str = "", depth: int = 1):
             items = next((o for o in items.get("anyOf", []) if o.get("type") != "null"), items)
             if items.get("properties"):
                 yield from _fields(items, f"{sub}[]", depth + 1)
+
+
+def field_paths(schema: dict[str, Any]) -> list[str]:
+    """Every field of a normalized schema as a path, e.g. ``line_items[].amount``."""
+    return [path for path, _, _ in _fields(schema)]
 
 
 def schema_notes(schema: dict[str, Any]) -> list[dict[str, str]]:
@@ -936,6 +979,6 @@ def check(spec: str | dict) -> dict[str, Any]:
 
 __all__ = [
     "KEYWORDS", "PRESETS", "Preset", "SchemaDraft", "SchemaError", "canonical", "check", "count_fields",
-    "draft_schema", "draft_to_schema", "example", "lint", "normalize", "parse_reply", "presets_json",
-    "provider_schema", "repair_json", "resolve", "schema_notes", "validate",
+    "draft_schema", "draft_to_schema", "example", "field_paths", "lint", "normalize", "parse_reply", "presets_json",
+    "provider_schema", "repair_json", "resolve", "salvage", "schema_notes", "validate",
 ]

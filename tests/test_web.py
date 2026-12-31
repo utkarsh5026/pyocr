@@ -84,7 +84,7 @@ def test_html_pages_render(client, doc_id):
     r = client.get("/documents/" + "0" * 32)
     assert r.status_code == 404 and "unknown document" in r.text and "<html" in r.text
     # static assets referenced by the templates exist
-    for asset in ["common.js", "markdown.js", "workspace.js", "document.js", "reader.js", "compare.js", "search.js",
+    for asset in ["common.js", "markdown.js", "jsonify.js", "workspace.js", "document.js", "reader.js", "compare.js", "search.js",
                   "jobs.js", "providers.js", "models.js", "library.js", "workspaces.js", "leaderboard.js", "styles.css",
                   "logos/claude.svg"]:
         assert client.get(f"/static/{asset}").status_code == 200, asset

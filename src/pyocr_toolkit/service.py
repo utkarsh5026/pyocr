@@ -42,7 +42,7 @@ from typing import Any
 
 import pymupdf
 
-from . import compare, extract
+from . import compare, extract, jsonify
 from .config import Settings
 from .credentials import CredentialStore
 from .documents import DEFAULT_OCR_ENGINE, DocumentError, OpenDocument, TextLayer
@@ -50,10 +50,12 @@ from .export import DocumentTexts, SourceTexts
 from .llm import (
     BATCH_USER_PROMPT,
     DRAFT_SYSTEM,
-    EXTRACT_MODE,
     EXTRACT_USER_PROMPT,
+    JSONIFY_MODE,
+    JSONIFY_SYSTEM,
     MAX_PAGES_PER_REQUEST,
     PROMPT_MODES,
+    STRUCTURED_MODES,
     USER_PROMPT,
     PageImage,
     Provider,
@@ -63,6 +65,7 @@ from .llm import (
     batch_rules,
     catalog,
     draft_user_prompt,
+    jsonify_user_prompt,
     resolve_prompt,
     split_batch,
 )
@@ -97,7 +100,8 @@ class LLMSpec:
     preprocess: str = ""
     #: pages sent together in one request; 1 = one page per request (the default)
     pages_per_request: int = 1
-    #: for ``prompt_mode="extract"``: a preset id (``invoice``, ...) or JSON Schema text
+    #: for ``prompt_mode="extract"``: a preset id (``invoice``, ...) or JSON Schema text;
+    #: for ``"jsonify"``: the schema designed for the page
     extract_schema: str = ""
 
 
@@ -137,7 +141,7 @@ class Services:
             raise ValueError(f"unknown provider '{spec.provider}'")
         if not 1 <= spec.pages_per_request <= MAX_PAGES_PER_REQUEST:
             raise ValueError(f"pages per request must be between 1 and {MAX_PAGES_PER_REQUEST}")
-        if spec.prompt_mode == EXTRACT_MODE and spec.pages_per_request > 1:
+        if spec.prompt_mode in STRUCTURED_MODES and spec.pages_per_request > 1:
             # a batched reply is split into pages by marker lines; an extraction reply is one JSON object per page
             raise ValueError("structured data extraction runs one page per request; set pages per request to 1")
         system_prompt = resolve_prompt(spec.prompt_mode, spec.custom_prompt)
@@ -151,10 +155,12 @@ class Services:
 
     @staticmethod
     def resolve_schema(spec: LLMSpec) -> ExtractSchema | None:
-        """The extraction schema of an ``extract`` spec (None otherwise); ValueError if it's unusable."""
-        if spec.prompt_mode != EXTRACT_MODE:
+        """The extraction schema of an ``extract`` or ``jsonify`` spec (None otherwise); ValueError if it's unusable."""
+        if spec.prompt_mode not in STRUCTURED_MODES:
             return None
         schema, label, preset = extract.resolve(spec.extract_schema)
+        if spec.prompt_mode == JSONIFY_MODE:
+            label = label.removeprefix("Custom: ")  # the model's title for the page, not the user's schema
         return ExtractSchema(schema, label, preset)
 
     def llm_key(self, doc: OpenDocument, spec: LLMSpec) -> str:
@@ -247,6 +253,10 @@ class Services:
         if schema:
             data, parse_error = extract.parse_reply(text)
             errors = [{"path": "(reply)", "message": parse_error}] if parse_error else extract.validate(data, schema.schema)
+            if parse_error and result.stop_reason in _TRUNCATED and (partial := extract.salvage(text)):
+                data, parse_error = partial, None
+                errors = [{"path": "(reply)", "message": "the reply hit the output limit; what comes after the last "
+                                                         "complete value is missing"}]
             if parse_error is None:
                 text = json.dumps(data, ensure_ascii=False, indent=2)  # readable in the text views, search & export
             filled, total = extract.count_fields(data, schema.schema)
@@ -322,6 +332,99 @@ class Services:
             "cost": self.cost(provider.id, result.model or model, result.input_tokens, result.output_tokens),
             "warnings": result.warnings,
         }
+
+    # ----------------------------------------------------------- Jsonify
+    async def jsonify_page(self, doc: OpenDocument, page: int, provider_id: str, model: str | None = None,
+                           preprocess: str = "", goal: str = "", force: bool = False,
+                           fill: bool = True) -> dict[str, Any]:
+        """Design the best JSON structure for a page and fill it in (see :mod:`pyocr_toolkit.jsonify`).
+
+        The design is cached per page by provider, model, image and ``goal``; the values are an ordinary LLM
+        result. A design is saved before it is filled, so a failed second call doesn't lose the first.
+        With ``fill=False`` only the design is made.
+        """
+        provider = self.providers.get(provider_id)
+        if provider is None:
+            raise ValueError(f"unknown provider '{provider_id}'")
+        if not provider.configured:
+            raise ValueError(f"{provider.label} is not configured: set {', '.join(provider.missing_settings())}")
+        model, goal = (model or provider.default_model or "").strip(), goal.strip()
+        pre = Preprocess.parse(preprocess)
+        key = doc.llm_cache_key(provider.id, model, JSONIFY_SYSTEM + (f"\0goal={goal}" if goal else ""), str(pre))
+        design = None if force else doc.load_design(page, key)
+        cached = design is not None
+        if design is None:
+            design = await self._design_page(doc, page, provider, model, pre, goal)
+            doc.save_design(page, key, design)
+        if fill and design["schema"]:
+            await self.run_llm_page(doc, page, self._fill_spec(design), force=force)
+        view = await asyncio.to_thread(self.jsonify_view, doc, page, {**design, "key": key})
+        return {**view, "cached": cached}
+
+    async def _design_page(self, doc: OpenDocument, page: int, provider: Provider, model: str, pre: Preprocess,
+                           goal: str) -> dict[str, Any]:
+        image, mime = await asyncio.to_thread(self.llm_image, doc, page, pre)
+        record = {"provider": provider.id, "provider_label": provider.label, "model": None, "requested_model": model,
+                  "goal": goal, "preprocess": str(pre) or None, "latency_ms": 0, "input_tokens": None,
+                  "output_tokens": None, "warnings": [], "created_at": time.time()}
+        if await asyncio.to_thread(lambda: pymupdf.Pixmap(image).is_unicolor):
+            return {**record, **jsonify.blank_design()}
+        async with self.llm_semaphore:
+            result = await provider.transcribe(TranscriptionRequest(
+                image=image, mime_type=mime, system_prompt=JSONIFY_SYSTEM, user_prompt=jsonify_user_prompt(goal),
+                model=model, output_schema=extract.provider_schema(jsonify.design_schema()),
+            ))
+        data, error = extract.parse_reply(result.text)
+        warnings = list(result.warnings)
+        if error and result.stop_reason in _TRUNCATED and (partial := extract.salvage(result.text)):
+            data, error = partial, None
+            warnings.append("the design hit the output limit, so fields for the end of the page may be missing")
+        try:
+            if error:
+                raise extract.SchemaError(error)
+            design = jsonify.parse_design(data)
+            if design["schema"]:
+                extract.normalize(design["schema"])  # found out now, not after the design was saved
+        except extract.SchemaError as exc:
+            raise ProviderError(f"{provider.label}: couldn't use the structure the model proposed ({exc}). Try again, "
+                                "or pick a model that enforces schemas") from exc
+        return {**record, **design, "model": result.model, "latency_ms": result.latency_ms,
+                "input_tokens": result.input_tokens, "output_tokens": result.output_tokens, "warnings": warnings}
+
+    @staticmethod
+    def _fill_spec(design: dict[str, Any]) -> LLMSpec:
+        return LLMSpec(design["provider"], design["requested_model"], JSONIFY_MODE,
+                       preprocess=design.get("preprocess") or "",
+                       extract_schema=json.dumps(design["schema"], ensure_ascii=False))
+
+    def jsonify_view(self, doc: OpenDocument, page: int, design: dict[str, Any]) -> dict[str, Any]:
+        """A stored design with its ``result`` (the filled values, ``None`` if not run) and ``coverage``.
+
+        Both are looked up on read: the result can be deleted on its own, and the coverage check improves once
+        the page has been OCRed. Blocking (reads the text layer).
+        """
+        result = check = None
+        if design["schema"] and design["provider"] in self.providers:
+            key = self.llm_key(doc, self._fill_spec(design))
+            if stored := doc.load_llm_result(page, key):
+                result = self.with_cost({**stored, "key": key})
+        if result and result.get("data") is not None and not any(Preprocess.parse(design.get("preprocess")).crop):
+            for source in self._printed_text_sources(doc, page):
+                found = jsonify.coverage(self.page_text(doc, page, source) or "", result["data"], result["schema"])
+                if found:
+                    check = {**found, "source": source, "source_label": self.source_label(doc, source)}
+                    break
+        return {**self.with_cost(design), "result": result, "coverage": check}
+
+    @staticmethod
+    def _printed_text_sources(doc: OpenDocument, page: int) -> list[str]:
+        """Sources to check a result against without running anything, best first."""
+        reviewed = [CORRECTED_SOURCE] if page in doc.corrected_pages() else []
+        native = [] if doc.page_stats()[page]["looks_scanned"] else ["native"]
+        return reviewed + native + [ocr_source_id(e) for e in doc.ocr_engines_cached(page)]
+
+    def list_jsonify(self, doc: OpenDocument, page: int) -> list[dict[str, Any]]:
+        return [self.jsonify_view(doc, page, d) for d in doc.list_designs(page)]
 
     # ------------------------------------------------------- batched LLM
     def plan_llm_chunks(self, doc: OpenDocument, pages: list[int], spec: LLMSpec,
@@ -619,7 +722,7 @@ class Services:
     @staticmethod
     def _rankable(src: dict[str, Any]) -> bool:
         """Sources that are readings of the page: everything but corrected text and JSON extraction runs."""
-        return src["kind"] != "corrected" and src.get("prompt_mode") != EXTRACT_MODE
+        return src["kind"] != "corrected" and src.get("prompt_mode") not in STRUCTURED_MODES
 
     def leaderboard(self, docs: list[OpenDocument], reference: str = "auto", shared: bool = False,
                     opts: compare.NormalizeOptions | None = None) -> dict[str, Any]:

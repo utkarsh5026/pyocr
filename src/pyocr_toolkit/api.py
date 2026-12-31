@@ -48,7 +48,7 @@ class LLMRunBody(BaseModel):
     pages_per_request: int = Field(1, ge=1, le=MAX_PAGES_PER_REQUEST,
                                    description="pages sent together in one LLM request (1 = one page per request)")
     extract_schema: str | dict | None = Field(
-        None, description="for prompt_mode 'extract': a preset id ('invoice', 'receipt', 'form') or a JSON Schema")
+        None, description="for prompt_mode 'extract' or 'jsonify': a preset id ('invoice', 'receipt', 'form') or a JSON Schema")
     force: bool = False
 
     def spec(self) -> LLMSpec:
@@ -58,6 +58,15 @@ class LLMRunBody(BaseModel):
         return LLMSpec(self.provider, self.model, self.prompt_mode, self.custom_prompt,
                        preprocess=self.preprocess or "", pages_per_request=self.pages_per_request,
                        extract_schema=schema or "")
+
+
+class JsonifyBody(BaseModel):
+    provider: str
+    model: str | None = None
+    preprocess: str | None = Field(None, description="image preprocessing, e.g. 'gray;contrast=1.5' or a preset id")
+    goal: str = Field("", max_length=2000, description="what the data is for, in plain words (optional); it steers the design")
+    fill: bool = Field(True, description="also fill the structure from the page (a second model call)")
+    force: bool = False
 
 
 class DraftSchemaBody(BaseModel):
@@ -507,6 +516,31 @@ def build_api(settings: Settings, store: DocumentStore, services: Services, jobs
         except ValueError as exc:
             raise HTTPException(400, str(exc)) from exc
         return services.with_cost(await services.run_llm_page(doc, page, body.spec(), force=body.force))
+
+    @api.get("/documents/{doc_id}/pages/{page}/jsonify", tags=["llm"])
+    def jsonify_results(doc_id: str, page: int):
+        """The page's stored Jsonify designs, newest first, each with its filled ``result`` and ``coverage``."""
+        doc = get_doc(doc_id)
+        if not 0 <= page < doc.meta.page_count:
+            raise DocumentError(f"page {page} out of range")
+        return services.list_jsonify(doc, page)
+
+    @api.post("/documents/{doc_id}/pages/{page}/jsonify", tags=["llm"])
+    async def jsonify_page(doc_id: str, page: int, body: JsonifyBody, request: Request):
+        """Work out the best JSON structure for any page, say why, and fill it in (two paid model calls, cached).
+
+        ``schema`` is ``null`` when there is nothing to structure, e.g. a blank page. To run the same structure on
+        other pages, start a job with ``prompt_mode`` ``jsonify`` and this ``schema`` as ``extract_schema``.
+        """
+        _require_same_origin(request)  # it spends money: no cross-site triggering
+        doc = get_doc(doc_id)
+        if not 0 <= page < doc.meta.page_count:
+            raise DocumentError(f"page {page} out of range")
+        try:
+            return await services.jsonify_page(doc, page, body.provider, body.model, body.preprocess or "", body.goal,
+                                               force=body.force, fill=body.fill)
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
 
     @api.delete("/documents/{doc_id}/pages/{page}/llm/{key}", status_code=204, tags=["llm"])
     def delete_llm_result(doc_id: str, page: int, key: str):

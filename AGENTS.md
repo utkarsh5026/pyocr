@@ -40,6 +40,8 @@ src/pyocr_toolkit/
   jsonfile.py    write_json (UTF-8, atomic) / read_json / read_cache: use these for every JSON file in DATA_DIR
   hosts.py       which Host names the app answers to (ALLOWED_HOSTS; DNS rebinding defence)
   service.py     Services: run an LLM on a page, list sources, page text by source; parse_pages()
+  extract.py     structured extraction: JSON Schema presets, normalizing, validating, repairing
+  jsonify.py     Jsonify: design a JSON structure for an unknown page (field paths -> schema), check the result's coverage
   jobs.py        JobManager: in-memory background extraction jobs over page lists
   compare.py     normalize / score (CER, WER) / word_diff
   search.py      word-box and snippet search
@@ -73,7 +75,7 @@ Shared logic goes in `service.py`, not duplicated across API, web and CLI.
   `OpenDocument.llm_cache_key(provider_id, model, system_prompt)`, so it is the same on every page. Don't change
   how keys are derived without a migration story: it orphans every user's cached results.
 - **On-disk layout** (`data/documents/<32-hex id>/meta.json`, `source.<ext>`, `ocr/<page>.json`,
-  `llm/<page>/<key>.json`, `native/<library>/<page>.json`, `corrected/<page>.json`, plus `data/credentials.json` for
+  `llm/<page>/<key>.json`, `native/<library>/<page>.json`, `corrected/<page>.json`, `jsonify/<page>/<key>.json` (designs; the values are in `llm/`), plus `data/credentials.json` for
   settings saved on the Providers page) is user data. `corrected/` holds a person's work and can't be re-extracted:
   write it atomically and never delete it as a side effect.
   Changes must stay readable for existing folders. `pages.json` (per-page facts) is derived: it is rebuilt when
@@ -90,7 +92,10 @@ Shared logic goes in `service.py`, not duplicated across API, web and CLI.
 - **LLM calls** go through `Services.run_llm_page`, which caches results and respects `llm_semaphore`
   (`LLM_CONCURRENCY`). Don't call `provider.transcribe` directly from endpoints.
 - **The verbatim prompt** in `llm/prompts.py` is the product's yardstick ("transcribe, don't correct"). Changing
-  its text changes every cache key; treat it as a deliberate, changelog-worthy change.
+  its text changes every cache key; treat it as a deliberate, changelog-worthy change. The same goes for
+  `EXTRACT_SYSTEM`, `JSONIFY_SYSTEM` and `JSONIFY_FILL_SYSTEM`.
+- **Jsonify** takes two calls: a design (stored per page in `jsonify/`) and a fill, which is an ordinary
+  `run_llm_page` with `prompt_mode="jsonify"`. Use `STRUCTURED_MODES`, not `== "extract"`, to ask "does this fill a schema?".
 - **Errors**: raise `DocumentError` (→ 400/404, `OCRUnavailableError` → 503) or `ProviderError` (→ 502). Messages
   are shown to users and should say what to do next (which env var to set, what to install).
 - **Jobs are in memory.** Results are written to per-page caches as each page finishes, so a restart loses the job

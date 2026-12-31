@@ -35,11 +35,42 @@ const state = {
 const docUrl = (suffix = "") => `/api/documents/${DOC_ID}${suffix}`;
 const pageUrl = (n, suffix = "") => docUrl(`/pages/${n}${suffix}`);
 
-function setText(el, text, emptyMsg) {
+const sourceText = new WeakMap();  // text box -> its text as extracted, which is what Copy copies
+
+/** Fill a text box: as extracted, or as rendered Markdown when `markdown` is set and that view is on. */
+function fillText(el, text, emptyMsg, markdown = false) {
+  const rendered = !!text && markdown && markdownView.rendered;
+  sourceText.set(el, text || "");
   el.dataset.empty = emptyMsg || "";
-  el.innerHTML = text ? highlight(text, state.query) : "";
+  el.classList.toggle("md", rendered);
+  if (rendered) renderMarkdown(el, text, state.query);
+  else el.innerHTML = text ? highlight(text, state.query) : "";
+}
+
+function setText(el, text, emptyMsg, markdown = false) {
+  fillText(el, text, emptyMsg, markdown);
   const first = el.querySelector("mark");
   if (first) first.scrollIntoView({ block: "center" });
+}
+
+// ------------------------------------------------------------------ Markdown view
+const llmIsMarkdown = (r) => !!r && (r.prompt_mode === "markdown" || (r.prompt_mode === "custom" && looksLikeMarkdown(r.text)));
+const ocrIsMarkdown = () => !!state.ocr?.text && !!ocrEngineInfo(state.ocrEngine)?.markdown;
+
+/** Show a Rendered/Source button only next to text that is Markdown. */
+function syncMarkdownToggles(kind, isMarkdown) {
+  const on = markdownView.rendered;
+  $$(`[data-md-toggle="${kind}"]`).forEach((b) => {
+    b.hidden = !isMarkdown;
+    $(".lbl", b).textContent = on ? "Source" : "Rendered";
+    b.title = on ? "Show the Markdown source, as the model wrote it (m)" : "Show the Markdown as a formatted page (m)";
+  });
+}
+
+function toggleMarkdownView() {
+  markdownView.rendered = !markdownView.rendered;
+  renderOcr();
+  showLlmResult($("#llm-result-select").value);
 }
 
 // ------------------------------------------------------------------ page list
@@ -217,7 +248,8 @@ function renderOcr() {
   $("#run-ocr .lbl").textContent = layer ? "Re-run OCR" : "Run OCR";
   $("#run-ocr").disabled = !engine?.available;
   setText($("#ocr-text"), layer ? layer.text : "",
-    `Click “Run OCR” (or press o) to OCR this page with ${engine?.label || "the selected engine"}.`);
+    `Click “Run OCR” (or press o) to OCR this page with ${engine?.label || "the selected engine"}.`, ocrIsMarkdown());
+  syncMarkdownToggles("ocr", ocrIsMarkdown());
   renderSide();
 }
 
@@ -246,6 +278,7 @@ function renderLlm(selectKey) {
 function showLlmResult(key) {
   const r = state.llmResults.find((x) => x.key === key);
   renderExtraction(r);
+  syncMarkdownToggles("llm", llmIsMarkdown(r));
   if (!r) {
     $("#llm-meta").innerHTML = "";
     setText($("#llm-text"), "", "No transcription yet. Click “Transcribe this page” (or press t).");
@@ -257,7 +290,7 @@ function showLlmResult(key) {
   const image = r.preprocess_label ? ` · image: <span class="badge accent" title="${esc(r.preprocess)}">${esc(r.preprocess_label)}</span>` : "";
   $("#llm-meta").innerHTML = `<span title="${esc(r.provider_label || r.provider)}">${logoHtml(providerBrand(r.provider), "sm")}</span> <b>${esc(r.model)}</b> · ` +
     `${(r.latency_ms / 1000).toFixed(1)}s${tokens}${r.cost ? ` · ${costHtml(r.cost)}` : ""} · ${fmtInt(r.text.length)} chars${image}${warns}`;
-  setText($("#llm-text"), r.text);
+  setText($("#llm-text"), r.text, "", llmIsMarkdown(r));
   renderSide();
 }
 
@@ -302,14 +335,9 @@ function renderSide() {
   $("#side-ocr-title").innerHTML = `${logoHtml(ocrEngineInfo(state.ocrEngine)?.brand, "sm")} ${esc(ocrLabel(state.ocrEngine))}`;
   $("#side-ocr-meta").textContent = state.ocr ? `${state.ocr.text.trim().length.toLocaleString()} ch` : "not run";
   $("#side-llm-meta").textContent = llm ? `${llm.model} · ${llm.text.length.toLocaleString()} ch` : "none yet";
-  setSideText($("#side-native"), state.native.text, "No embedded text.");
-  setSideText($("#side-ocr"), state.ocr?.text, "Not run yet (press o).");
-  setSideText($("#side-llm"), llm?.text, "No transcription yet (press t).");
-}
-
-function setSideText(el, text, emptyMsg) {
-  el.dataset.empty = emptyMsg;
-  el.innerHTML = text ? highlight(text, state.query) : "";
+  fillText($("#side-native"), state.native.text, "No embedded text.");
+  fillText($("#side-ocr"), state.ocr?.text, "Not run yet (press o).", ocrIsMarkdown());
+  fillText($("#side-llm"), llm?.text, "No transcription yet (press t).", llmIsMarkdown(llm));
 }
 
 function switchTab(name) {
@@ -827,7 +855,7 @@ function wire() {
   $("#zoom-fit").addEventListener("click", () => { state.fit = true; applyZoom(); });
   window.addEventListener("resize", () => state.fit && applyZoom());
   $$(".tabs button").forEach((b) => b.addEventListener("click", () => switchTab(b.dataset.tab)));
-  $$("[data-copy]").forEach((b) => b.addEventListener("click", () => copyText($(b.dataset.copy).textContent)));
+  $$("[data-copy]").forEach((b) => b.addEventListener("click", () => copyText(sourceText.get($(b.dataset.copy)) || "")));
 
   $("#run-ocr").addEventListener("click", guard(() => runOcr(true)));
   $("#ocr-engine").addEventListener("change", guard((e) => selectOcrEngine(e.target.value)));
@@ -835,6 +863,7 @@ function wire() {
   $("#check-libraries")?.addEventListener("click", guard(checkLibraries));
   $("#run-llm").addEventListener("click", guard(() => runLlm(false)));
   $("#rerun-llm").addEventListener("click", guard(() => { $("#llm-more").open = false; return runLlm(true); }));
+  $$("[data-md-toggle]").forEach((b) => b.addEventListener("click", toggleMarkdownView));
   $("#llm-json-toggle").addEventListener("click", () => {
     state.showJson = !state.showJson;
     renderExtraction(state.llmResults.find((x) => x.key === $("#llm-result-select").value));
@@ -907,6 +936,7 @@ function wire() {
     else if (e.key === "t") { switchTab("llm"); guard(() => runLlm(false))(); }
     else if (e.key === "o") { switchTab("ocr"); guard(() => runOcr(false))(); }
     else if (e.key === "e") toggleAdjust();
+    else if (e.key === "m" && $$("[data-md-toggle]").some((b) => b.offsetParent)) toggleMarkdownView();
     else if (e.key === "[") togglePane("pages");
     else if (e.key === "]") togglePane("panel");
   });

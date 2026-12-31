@@ -282,6 +282,7 @@ class MistralOCREngine(_HTTPEngine):
     env_vars = [("MISTRAL_API_KEY", True, "API key from console.mistral.ai"),
                 ("MISTRAL_OCR_MODEL", False, "OCR model id")]
     has_boxes = False
+    returns_markdown = True
     max_image_bytes = 7_000_000
     url = "https://api.mistral.ai/v1/ocr"
 

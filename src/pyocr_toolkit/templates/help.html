@@ -138,7 +138,9 @@
 <h2 id="prompts">LLM prompts</h2>
 <ul>
   <li><b>Verbatim</b> (default): plain text, line by line, nothing corrected, tables as <code>cell | cell</code>. Use this to judge OCR, because both outputs then have the same shape.</li>
-  <li><b>Markdown</b>: keeps structure (headings, lists, GFM tables). Closest to what you would feed a RAG or LLM pipeline.</li>
+  <li><b>Markdown</b>: keeps structure (headings, lists, GFM tables). Closest to what you would feed a RAG or LLM pipeline.
+    The page inspector and <i>Full text</i> show it as a formatted page; switch to <i>Source</i> (or press <kbd>m</kbd> in
+    the inspector) for the exact characters the model wrote. Copy, downloads and comparisons always use the source.</li>
   <li><b>Structured data (fields → JSON)</b>: instead of transcribing, the model fills a fixed set of fields
     (see <a href="#extract">below</a>).</li>
   <li><b>Custom</b>: write your own instructions, for example "transcribe the handwritten notes only".</li>
@@ -487,6 +489,7 @@ POST /api/documents/{id}/pages/{n}/llm           transcribe one page (0-based n)
   <tr><td><kbd>t</kbd></td><td>transcribe the page with the selected LLM</td></tr>
   <tr><td><kbd>o</kbd></td><td>run OCR on the page</td></tr>
   <tr><td><kbd>e</kbd></td><td>open or close <i>Adjust</i> (image preprocessing for the LLM)</td></tr>
+  <tr><td><kbd>m</kbd></td><td>Markdown text: switch between the rendered page and its source</td></tr>
   <tr><td><kbd>[</kbd> / <kbd>]</kbd></td><td>hide or show the page list / the text panel (also the buttons at the top
     corners of the page image); the choice is remembered</td></tr>
 </table>

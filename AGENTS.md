@@ -50,7 +50,7 @@ src/pyocr_toolkit/
   llm/           base.py (Provider ABC), one module per provider family, prompts.py, catalog.py (rated models), __init__.py registry
   credentials.py provider settings saved from the UI (DATA_DIR/credentials.json)
   templates/     Jinja2; base.html holds the nav; partials start with _
-  static/        styles.css + one vanilla-JS file per page; common.js shared helpers
+  static/        styles.css + one vanilla-JS file per page; common.js shared helpers, markdown.js the Markdown view
 tests/           conftest.py builds sample PDF/PNG in memory; test_api.py has FakeProvider
 Makefile         thin aliases: every target runs `python makefile.py <target>`
 makefile.py      rich-rendered task runner; add a task there AND its target in Makefile (test_makefile.py checks)

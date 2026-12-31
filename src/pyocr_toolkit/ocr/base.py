@@ -67,6 +67,8 @@ class OCREngine(abc.ABC):
     pip_extra: str | None = None
     #: False when the engine returns text only (no word boxes to highlight)
     has_boxes: bool = True
+    #: True when the text is Markdown, so the UI can also show it rendered
+    returns_markdown: bool = False
     #: pages processed in parallel by a background job
     concurrency: int = 1
     #: image format handed to :meth:`recognize`: "png" or "raw" (RGB samples)
@@ -140,6 +142,7 @@ class OCREngine(abc.ABC):
             "env": self.env_status(),
             "missing": self.missing_settings(),
             "has_boxes": self.has_boxes,
+            "markdown": self.returns_markdown,
             "summary": self.settings_summary(),
         }
 

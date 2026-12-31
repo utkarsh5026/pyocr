@@ -299,11 +299,13 @@ function showLlmResult(key) {
 /** Structured extraction results get a field table; the raw JSON stays one click away. */
 function renderExtraction(r) {
   const isExtract = !!(r && r.schema), view = $("#llm-data"), toggle = $("#llm-json-toggle");
-  view.hidden = !isExtract || state.showJson;
-  toggle.hidden = !isExtract;
-  view.innerHTML = isExtract ? extractionHtml(r) : "";
+  const hasData = isExtract && r.data != null;
+  view.hidden = !isExtract;
+  toggle.hidden = !hasData;
+  if (hasData && state.showJson) jsonView(view, r.data, { onValue: jsonifyTab.pointAt, query: state.query });
+  else view.innerHTML = isExtract ? extractionHtml(r) : "";
   // a reply that isn't JSON has no table to show, so keep the raw text visible under the message
-  $("#llm-text").hidden = isExtract && !state.showJson && r.data != null;
+  $("#llm-text").hidden = hasData;
   $(".lbl", toggle).textContent = state.showJson ? "Fields" : "JSON";
 }
 
@@ -344,7 +346,7 @@ function renderSide() {
 }
 
 function switchTab(name) {
-  $$(".tabs button").forEach((x) => x.classList.toggle("active", x.dataset.tab === name));
+  $$(".tabs [data-tab]").forEach((x) => x.classList.toggle("active", x.dataset.tab === name));
   $$(".tab-body").forEach((t) => { t.hidden = t.dataset.tab !== name; });
   // "Side by side" is a layout mode: widen the text panel and remember it.
   root.classList.toggle("side", name === "side");
@@ -372,6 +374,23 @@ function restorePanes() {
     try { shown = localStorage.getItem(`pyocr.pane.${name}`) !== "0"; } catch (_) { /* private mode */ }
     setPane(name, shown);
   }
+}
+
+/** Full screen: the text panel and (unless hidden) the page image, without the app's bars. Esc leaves it. */
+function setFull(on) {
+  if (on && root.classList.contains("no-panel")) setPane("panel", true);
+  root.classList.toggle("full", on);
+  const btn = $("#full-toggle");
+  btn.setAttribute("aria-pressed", String(on));
+  btn.title = on ? "Leave full screen (Esc)" : "Full screen (f)";
+  applyZoom();
+}
+function toggleFullPage(shown = root.classList.contains("full-alone")) {
+  root.classList.toggle("full-alone", !shown);
+  const btn = $("#full-page");
+  btn.setAttribute("aria-pressed", String(shown));
+  btn.title = `${shown ? "Hide" : "Show"} the page image`;
+  applyZoom();
 }
 
 // ------------------------------------------------------------------ actions
@@ -857,7 +876,7 @@ function wire() {
   $("#zoom-out").addEventListener("click", () => { state.fit = false; state.zoom = Math.max(0.2, state.zoom / 1.2); applyZoom(); });
   $("#zoom-fit").addEventListener("click", () => { state.fit = true; applyZoom(); });
   window.addEventListener("resize", () => state.fit && applyZoom());
-  $$(".tabs button").forEach((b) => b.addEventListener("click", () => switchTab(b.dataset.tab)));
+  $$(".tabs [data-tab]").forEach((b) => b.addEventListener("click", () => switchTab(b.dataset.tab)));
   $$("[data-copy]").forEach((b) => b.addEventListener("click", () => copyText(sourceText.get($(b.dataset.copy)) || "")));
 
   $("#run-ocr").addEventListener("click", guard(() => runOcr(true)));
@@ -926,11 +945,17 @@ function wire() {
   });
 
   jsonifyTab.wire();
+  $("#full-toggle").addEventListener("click", () => setFull(!root.classList.contains("full")));
+  $("#full-page").addEventListener("click", () => toggleFullPage());
   $("#toggle-pages").addEventListener("click", () => togglePane("pages"));
   $("#toggle-panel").addEventListener("click", () => togglePane("panel"));
   restorePanes();
 
   document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && root.classList.contains("full") && !e.defaultPrevented && !$("dialog[open]")) {
+      if (["INPUT", "TEXTAREA"].includes(e.target.tagName)) e.target.blur(); else setFull(false);
+      return;
+    }
     if (["INPUT", "TEXTAREA", "SELECT"].includes(e.target.tagName) || e.metaKey || e.ctrlKey || e.altKey) return;
     const tabs = { 1: "native", 2: "ocr", 3: "llm", 4: "compare", 5: "side", 6: "jsonify" };
     if (e.key === "ArrowRight" || e.key === "j") gotoPage(state.page + 1);
@@ -940,6 +965,7 @@ function wire() {
     else if (e.key === "t") { switchTab("llm"); guard(() => runLlm(false))(); }
     else if (e.key === "o") { switchTab("ocr"); guard(() => runOcr(false))(); }
     else if (e.key === "s") { switchTab("jsonify"); guard(() => jsonifyTab.run(false))(); }
+    else if (e.key === "f") setFull(!root.classList.contains("full"));
     else if (e.key === "e") toggleAdjust();
     else if (e.key === "m" && $$("[data-md-toggle]").some((b) => b.offsetParent)) toggleMarkdownView();
     else if (e.key === "[") togglePane("pages");

@@ -1425,12 +1425,9 @@ details.menu > div button .icon { width: 14px; height: 14px; }
 .jz-head { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; }
 .jz-head h3 { margin: 0; font-size: 17px; }
 .jz-why { padding: 10px 12px; border-radius: var(--radius); background: var(--accent-soft); }
-.jz-check summary { cursor: pointer; }
-.jz-check details p, details.jz-check p { margin-top: 6px; }
-.jz-bar { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; }
+.jz-bar { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; position: sticky; top: -14px; z-index: 3; padding: 8px 0; background: var(--surface); }
 .jz-bar .mini-tabs { margin: 0; }
 .jz-body { min-width: 0; }
-.jz-body pre.code { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .jz-body h4 { margin: 14px 0 4px; font-size: 13px; }
 .jz-body ul:not([class]) { margin: 0; padding-left: 18px; }
 .jz-group { margin: 0; }
@@ -1448,3 +1445,56 @@ details.menu > div button .icon { width: 14px; height: 14px; }
 .jz-spot:focus-visible { outline: 2px solid var(--accent); }
 .jz-fields { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
 .jz-fields li { margin-left: calc(var(--d) * 14px); padding-left: 10px; border-left: 2px solid var(--border); }
+.jz-because { all: unset; box-sizing: border-box; cursor: pointer; padding-left: 10px; border-left: 2px solid var(--accent); color: var(--muted); font-size: 13px;
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.jz-because b { color: var(--text); font-weight: 600; }
+.jz-because:hover { color: var(--text); }
+.jz-because:focus-visible { outline: 2px solid var(--accent); }
+.jz-body .jz-why { margin-bottom: 14px; }
+.jz-dot { display: inline-block; min-width: 16px; padding: 0 4px; border-radius: 99px; background: var(--warn-soft); color: var(--warn); font-size: 11px; line-height: 16px; text-align: center; }
+.jz-meter { display: flex; align-items: center; gap: 12px; margin-bottom: 4px; }
+.jz-meter b { font-size: 20px; }
+.jz-meter .bar { width: auto; max-width: none; flex: 1 1 0; height: 6px; border-radius: 99px; background: var(--surface-2); overflow: hidden; }
+.jz-meter .bar i { display: block; height: 100%; border-radius: inherit; background: currentColor; }
+
+/* JSON viewer (jsonview.js) */
+.jv { border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg-sunken); overflow: hidden; }
+.jv-bar { display: flex; align-items: center; gap: 10px; padding: 6px 10px; border-bottom: 1px solid var(--border); background: var(--surface); }
+.jv-bar .link { white-space: nowrap; }
+.jv-bar .jv-q { flex: 0 1 200px; min-width: 90px; height: 28px; font-size: 12.5px; }
+.jv-lines { padding: 8px 0; font-family: var(--mono); font-size: 12.5px; line-height: 1.65; }
+.jv-lines:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.jv-row { display: grid; grid-template-columns: 44px 16px minmax(0, 1fr); padding-right: 12px; }
+.jv-row[hidden] { display: none; }
+.jv-row:hover { background: var(--surface-2); }
+.jv-row.now { background: var(--accent-soft); }
+.jv-n { padding-right: 8px; text-align: right; color: var(--subtle); user-select: none; }
+/* indent guides are drawn behind the indentation; long strings wrap under their own start */
+.jv-row code { all: unset; margin-left: calc(var(--d) * 18px); padding-left: 2ch; text-indent: -2ch; white-space: pre-wrap; overflow-wrap: anywhere; position: relative; }
+.jv-row code::before { content: ""; position: absolute; inset: 0 auto 0 calc(var(--d) * -18px); width: calc(var(--d) * 18px);
+  background: repeating-linear-gradient(to right, var(--border) 0 1px, transparent 1px 18px); pointer-events: none; }
+.jv-fold { all: unset; cursor: pointer; color: var(--subtle); text-align: center; user-select: none; }
+.jv-fold::before { content: "▾"; }
+.jv-row.shut .jv-fold::before { content: "▸"; }
+.jv-fold:hover { color: var(--text); }
+.jv-fold:focus-visible, .jv-more:focus-visible { outline: 2px solid var(--accent); }
+.jv-more, .jv-tail { display: none; }
+.jv-row.shut .jv-more { all: unset; cursor: pointer; margin: 0 6px; padding: 0 7px; border-radius: 99px; background: var(--surface-2); color: var(--muted); font-size: 11px; text-indent: 0; }
+.jv-row.shut .jv-tail { display: inline; }
+.jv-click { cursor: pointer; border-radius: 3px; }
+.jv-click:hover { text-decoration: underline; text-underline-offset: 3px; }
+
+/* Full screen: the text panel plus the page image, over everything but dialogs and toasts */
+/* sticky: on a phone the tabs scroll sideways, and the way out of full screen must stay in reach */
+.full-actions { display: inline-flex; gap: 2px; margin-left: 4px; position: sticky; right: 0; background: var(--surface); }
+#workspace:not(.full) #full-page { display: none; }
+.full-actions [aria-pressed=true] { color: var(--accent); }
+#workspace.full.full { position: fixed; inset: 0; z-index: 40; height: auto; background: var(--surface); grid-template-columns: minmax(280px, 2fr) minmax(0, 3fr); grid-template-rows: minmax(0, 1fr); }
+#workspace.full > .sidebar, #workspace.full .pane-toggle, #workspace.full-alone.full > .viewer { display: none; }
+#workspace.full.full-alone.full { grid-template-columns: minmax(0, 1fr); }
+#workspace.full.full-alone .tab-body > * { width: 100%; max-width: 1100px; margin-inline: auto; }
+@media (max-width: 800px) {
+  #workspace.full.full { grid-template-columns: minmax(0, 1fr); }
+  #workspace.full > .viewer, #workspace.full #full-page { display: none; }
+}
+.tabs .full-actions button { flex: none; }

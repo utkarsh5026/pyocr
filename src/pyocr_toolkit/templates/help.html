@@ -223,13 +223,17 @@
 <ul>
   <li><b>Say what it's for</b> (optional): “load into our accounting system” and “compare prices over the years” lead to
     different structures of the same page.</li>
-  <li><b>Result / Why / JSON / Schema</b> are four views of one answer. Click a value, or the words quoted in <i>Why</i>, to see
+  <li><b>Table / JSON / Schema / Why / Check</b> are views of one answer. Click a value, or the words quoted in <i>Why</i>, to see
     them outlined on the page (scans need OCR first, for word positions).</li>
-  <li><b>The check costs nothing.</b> The JSON is compared with the page's own text (your corrected text, else the text layer,
+  <li><b>JSON</b> folds (the arrows, <i>Collapse all</i>), searches (<kbd>Enter</kbd> for the next match) and shows why a field
+    exists when you point at its name. Copy it, or download it as a <code>.json</code> file.</li>
+  <li><b>Full screen</b> (<kbd>f</kbd>, <kbd>Esc</kbd> to leave) gives the result and the page image the whole window, on any text
+    tab; the image button next to it hides the page.</li>
+  <li><b>Check costs nothing.</b> The JSON is compared with the page's own text (your corrected text, else the text layer,
     else OCR): how many of its words made it in, what was left out, and which values contain something that isn't in that
     text, such as a misread amount. On charts and photos such values are normal, because they are read off or described.</li>
-  <li><b>Run on all pages</b> fills the same structure in from every page as a background job, for documents whose pages are
-    alike. <b>Edit fields</b> opens it in the field editor to make it your own schema.</li>
+  <li>Under ⋯, <b>Run on all pages</b> fills the same structure in from every page as a background job, for documents whose pages are
+    alike. <b>Edit the fields</b> opens it in the field editor to make it your own schema.</li>
   <li>Both steps are stored. The values are an ordinary LLM source, so they show in the LLM tab, search and exports.</li>
   <li>A completely blank page is recognised without calling a model. If a reply hits the output limit, everything up to the
     last complete value is kept, and the result says so.</li>
@@ -515,6 +519,7 @@ POST /api/documents/{id}/pages/{n}/jsonify       {"provider":"anthropic","goal":
   <tr><td><kbd>1</kbd>–<kbd>6</kbd></td><td>switch view (Native, OCR, LLM, Diff, Columns, Jsonify). <i>Columns</i> widens the text panel and shows all three texts in columns that scroll together; it stays on until you pick another view.</td></tr>
   <tr><td><kbd>t</kbd></td><td>transcribe the page with the selected LLM</td></tr>
   <tr><td><kbd>o</kbd></td><td>run OCR on the page</td></tr>
+  <tr><td><kbd>f</kbd></td><td>full screen for the text panel and the page image (<kbd>Esc</kbd> leaves)</td></tr>
   <tr><td><kbd>s</kbd></td><td>Jsonify the page: design its JSON structure and fill it in</td></tr>
   <tr><td><kbd>e</kbd></td><td>open or close <i>Adjust</i> (image preprocessing for the LLM)</td></tr>
   <tr><td><kbd>m</kbd></td><td>Markdown text: switch between the rendered page and its source</td></tr>

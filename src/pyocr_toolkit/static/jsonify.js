@@ -5,12 +5,14 @@
 const jsonifyTab = (() => {
   let runs = [];          // stored designs for the current page, newest first
   let pick = null;        // key of the one shown
-  let view = "data";      // data | why | json | schema
+  let view = _store.get("pyocr.jsonifyView") || "data";  // one of VIEWS; remembered
   let busy = null;        // { page, step } while a run is going on
   let error = null;       // { page, message } of the last failed run
 
   const current = () => runs.find((r) => r.key === pick) || runs[0];
-  const VIEWS = [["data", "Result"], ["why", "Why"], ["json", "JSON"], ["schema", "Schema"]];
+  const VIEWS = [["data", "Table"], ["json", "JSON"], ["schema", "Schema"], ["why", "Why"], ["check", "Check"]];
+  /** Before the values are in there is nothing to show but the structure and its reasons. */
+  const shownView = (r) => (!r.result && busy?.page === state.page && view !== "schema" ? "why" : view);
 
   // ---------------------------------------------------------------- where on the page
   const norm = (s) => String(s).toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
@@ -38,7 +40,8 @@ const jsonifyTab = (() => {
       toast(state.native?.words.length || state.ocr?.words.length
         ? "Those exact words aren't in the page's text: it may be described, or read differently."
         : "This page has no word positions yet. Run OCR to see where values come from.");
-    } else $("#highlight-layer .focus")?.scrollIntoView({ block: "center", behavior: "smooth" });
+    } else if (root.classList.contains("full-alone")) toggleFullPage(true);
+    if (boxes.length) $("#highlight-layer .focus")?.scrollIntoView({ block: "center", behavior: "smooth" });
   }
 
   // ---------------------------------------------------------------- rendering
@@ -77,25 +80,23 @@ const jsonifyTab = (() => {
       ${f.reason ? `<div>${esc(f.reason)}</div>` : ""}
       ${f.evidence ? `<div class="small muted">Seen as “${spot(f.evidence)}”</div>` : ""}</li>`).join("");
     const list = (title, items) => (items.length ? `<h4>${title}</h4><ul>${items.map((x) => `<li>${x}</li>`).join("")}</ul>` : "");
-    return `<ul class="jz-fields">${fields}</ul>` +
+    return `<div class="jz-why"><b>Why this structure</b><p>${esc(r.reasoning)}</p></div><ul class="jz-fields">${fields}</ul>` +
       list("Other structures considered", r.alternatives.map((a) => `<b>${esc(a.structure)}</b>: ${esc(a.why_not)}`)) +
       list("What the model saw on the page", r.contents.map(esc));
   }
 
   /** The free check against the page's own text: what was left out, and values that aren't printed. */
-  function coverageHtml(c) {
-    if (!c) {
-      return '<p class="small muted">Run OCR on this page to check how much of it made it into the JSON.</p>';
-    }
+  function checkHtml(r) {
+    const c = r.coverage;
+    const notes = r.caveats.length ? `<h4>The model's own doubts</h4><ul>${r.caveats.map((x) => `<li>${esc(x)}</li>`).join("")}</ul>` : "";
+    if (!c) return '<p class="muted">Nothing to check against yet. Run OCR on this page to see how much of it made it into the JSON.</p>' + notes;
     const cls = c.percent >= 90 ? "good" : c.percent >= 70 ? "warn" : "bad";
-    const more = (total, list) => (total > list.length ? ` and ${total - list.length} more` : "");
-    const details = (c.missing.length ? `<p><b>Left out:</b> ${c.missing.map(spot).join(" · ")}${more(c.missing_count, c.missing)}</p>` : "") +
-      (c.unsupported.length ? `<p><b>Not in that text</b> (described, or read differently): ${c.unsupported.map((u) =>
-        `<code>${esc(u.path)}</code> ${esc(u.value)}`).join(" · ")}${more(c.unsupported_count, c.unsupported)}</p>` : "");
-    const head = `<span class="${cls}"><b>${c.percent}%</b></span> of the page's words are in the JSON ` +
-      `<span class="muted">· checked against ${esc(c.source_label)}</span>` +
-      (c.unsupported_count ? ` · <span class="warn">${plural(c.unsupported_count, "value")} to check</span>` : "");
-    return details ? `<details class="jz-check small"><summary><span>${head} · <u>details</u></span></summary>${details}</details>` : `<p class="jz-check small">${head}</p>`;
+    const more = (total, list) => (total > list.length ? `<li class="muted">and ${total - list.length} more</li>` : "");
+    return `<div class="jz-meter ${cls}"><b>${c.percent}%</b><span class="bar"><i style="width:${c.percent}%"></i></span></div>
+      <p class="small muted">${fmtInt(c.covered)} of the page's ${fmtInt(c.words)} words are in the JSON, checked against ${esc(c.source_label)}.</p>` +
+      (c.unsupported.length ? `<h4>Values that aren't in that text</h4><p class="small muted">Misread, or described rather than copied.</p>
+        <ul>${c.unsupported.map((u) => `<li><code>${esc(u.path)}</code> ${esc(u.value)}</li>`).join("")}${more(c.unsupported_count, c.unsupported)}</ul>` : "") +
+      (c.missing.length ? `<h4>Left out of the JSON</h4><ul>${c.missing.map((m) => `<li>${spot(m)}</li>`).join("")}${more(c.missing_count, c.missing)}</ul>` : "") + notes;
   }
 
   function costLine(r) {
@@ -108,15 +109,20 @@ const jsonifyTab = (() => {
       `${fmtInt(sum((x) => x.input_tokens))} in / ${fmtInt(sum((x) => x.output_tokens))} out tokens${cost}`;
   }
 
-  function bodyHtml(r) {
-    if (view === "why") return whyHtml(r);
-    if (view === "schema") return `<pre class="code">${highlightJson(_pretty(r.schema))}</pre>`;
-    const filled = r.result;
-    if (!filled) {
-      return busy ? "" : '<p class="muted">The structure is ready but not filled in. <button type="button" class="btn small" data-jz="fill">Fill it in</button></p>';
-    }
-    if (filled.data == null) return `<p class="err">The model's reply wasn't usable JSON. Re-run, or try another model.</p><pre class="code">${esc(filled.text)}</pre>`;
-    return view === "json" ? `<pre class="code">${highlightJson(_pretty(filled.data))}</pre>` : dataHtml(filled.data);
+  /** What Copy and Download take: the structure on the views about it, the values elsewhere. */
+  const isAboutSchema = (r) => ["schema", "why"].includes(shownView(r)) || r.result?.data == null;
+
+  function renderBody(el, r) {
+    const which = shownView(r), filled = r.result;
+    if (which === "why") el.innerHTML = whyHtml(r);
+    else if (which === "schema") jsonView(el, r.schema);
+    else if (!filled) {
+      el.innerHTML = '<p class="muted">The structure is ready but not filled in. <button type="button" class="btn small" data-jz="fill">Fill it in</button></p>';
+    } else if (filled.data == null) {
+      el.innerHTML = `<p class="err">The model's reply wasn't usable JSON. Re-run, or try another model.</p><pre class="code">${esc(filled.text)}</pre>`;
+    } else if (which === "json") {
+      jsonView(el, filled.data, { onValue: pointAt, notes: new Map(r.fields.map((f) => [f.path, f.reason])) });
+    } else el.innerHTML = which === "check" ? checkHtml(r) : dataHtml(filled.data);
   }
 
   function render() {
@@ -137,22 +143,23 @@ const jsonifyTab = (() => {
       return;
     }
     const conf = { high: "ok", medium: "fair", low: "bad" }[r.confidence];
-    const warnings = [...new Set([...(r.warnings || []), ...(r.result?.warnings || [])])];
-    const problems = (r.result?.data_errors || []).map((e) => `${e.path}: ${e.message}`);
+    const problems = [...new Set([...(r.warnings || []), ...(r.result?.warnings || []),
+      ...(r.result?.data_errors || []).map((e) => `${e.path}: ${e.message}`)])];
+    const which = shownView(r), toCheck = r.coverage?.unsupported_count || 0;
+    const tab = ([id, label]) => `<button type="button" role="tab" data-jz-view="${id}" class="${id === which ? "active" : ""}" aria-selected="${id === which}">` +
+      `${label}${id === "check" && toCheck ? ` <span class="jz-dot" title="${plural(toCheck, "value")} to check">${toCheck}</span>` : ""}</button>`;
     out.innerHTML = `${status}
       <div class="jz-head"><h3>${esc(r.page_type)}</h3><span class="badge ${conf}">${esc(r.confidence)} confidence</span></div>
       <p>${esc(r.summary)}</p>
-      <div class="jz-why"><b>Why this structure</b><p>${esc(r.reasoning)}</p></div>
-      ${[...r.caveats, ...warnings, ...problems].map((w) => `<div class="warn small">⚠ ${esc(w)}</div>`).join("")}
-      ${r.schema ? `${r.result?.data != null ? coverageHtml(r.coverage) : ""}
-        <div class="jz-bar"><div class="mini-tabs" role="tablist">${VIEWS.map(([id, label]) =>
-          `<button type="button" role="tab" data-jz-view="${id}" class="${id === view ? "active" : ""}" aria-selected="${id === view}">${label}</button>`).join("")}</div>
-          <div class="spacer"></div>
-          <button type="button" class="btn small ghost" data-jz="copy" title="Copy the ${view === "why" || view === "schema" ? "JSON Schema" : "JSON"}">Copy</button>
-          <button type="button" class="btn small ghost" data-jz="edit" title="Open this structure in the field editor (LLM tab) to change it">Edit fields</button>
-          ${state.pages.length > 1 ? '<button type="button" class="btn small ghost" data-jz="all" title="Fill this structure in from every page, as a background job">Run on all pages</button>' : ""}
-        </div><div class="jz-body">${bodyHtml(r)}</div>` : ""}
+      ${r.schema ? (which === "why" ? "" : `<button type="button" class="jz-because" data-jz-view="why" title="Read the full reasoning"><b>Why this structure?</b> ${esc(r.reasoning)}</button>`)
+        : `<p class="muted">${esc(r.reasoning)}</p>`}
+      ${problems.map((w) => `<div class="warn small">⚠ ${esc(w)}</div>`).join("")}
+      ${r.schema ? `<div class="jz-bar"><div class="mini-tabs" role="tablist">${VIEWS.map(tab).join("")}</div>
+        <span class="spacer"></span>${$("#jz-actions").innerHTML}</div><div class="jz-body"></div>` : ""}
       <p class="small muted jz-cost">${costLine(r)}</p>`;
+    if (!r.schema) return;
+    $('[data-jz="all"]', out).hidden = state.pages.length < 2;
+    renderBody($(".jz-body", out), r);
   }
 
   function renderModel(provider, model) {
@@ -222,15 +229,22 @@ const jsonifyTab = (() => {
       const design = await postJSON(pageUrl(n, "/jsonify"), body);
       Object.assign(busy, { step: "Filling it in…", fresh: false });
       if (n === state.page) {
-        view = "why";
         runs = [design, ...runs.filter((r) => r.key !== design.key)];
         pick = design.key;
         render();
       }
       if (design.schema && (force || !design.result)) await fill(n, design, force);
       else if (design.cached) toast("Showing the stored result. Click Re-run to ask the model again.");
-      if (n === state.page && view === "why") view = "data";
     });
+  }
+
+  function download(r) {
+    const schema = isAboutSchema(r), a = document.createElement("a");
+    const name = r.title.replace(/[^\p{L}\p{N}]+/gu, "-").replace(/^-|-$/g, "").toLowerCase() || "page";
+    a.href = URL.createObjectURL(new Blob([_pretty(schema ? r.schema : r.result.data)], { type: "application/json" }));
+    a.download = `${name}-page-${state.page + 1}${schema ? ".schema" : ""}.json`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
   }
 
   async function runOnAll(r) {
@@ -256,9 +270,15 @@ const jsonifyTab = (() => {
     $("#jz-out").addEventListener("click", guard(async (e) => {
       const r = current(), at = (sel) => e.target.closest(sel);
       if (at("[data-spot]")) return pointAt(at("[data-spot]").dataset.spot);
-      if (at("[data-jz-view]")) { view = at("[data-jz-view]").dataset.jzView; return render(); }
+      if (at("[data-jz-view]")) {
+        view = at("[data-jz-view]").dataset.jzView;
+        _store.set("pyocr.jsonifyView", view);
+        return render();
+      }
+      at("details.menu > div")?.parentElement.removeAttribute("open");
       switch (at("[data-jz]")?.dataset.jz) {
-        case "copy": return copyText(_pretty(view === "why" || view === "schema" || r.result?.data == null ? r.schema : r.result.data));
+        case "copy": return copyText(_pretty(isAboutSchema(r) ? r.schema : r.result.data));
+        case "download": return download(r);
         case "fill": return working("Filling it in…", false, (n) => fill(n, r, false));
         case "all": return runOnAll(r);
         case "edit":
@@ -270,5 +290,5 @@ const jsonifyTab = (() => {
     }));
   }
 
-  return { load, run, wire, renderModel };
+  return { load, run, wire, renderModel, pointAt };
 })();

@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+- **Jsonify: the best JSON for any page, and why.** A new tab in the page inspector (`6`, or `s` to run). A model works out
+  what the page is, designs the JSON structure that fits it, explains the structure and every field, names the
+  alternatives it rejected, and fills it in. No fields to set up: bills, forms, charts, photos, handwriting and prose all
+  work, and you can say what the data is for to steer it. Click a value to see it on the page. A free check against the
+  page's own text shows how much made it into the JSON, what was left out, and values that aren't printed there. *Run on
+  all pages* and *Edit the fields* reuse the structure. Also `pyocr jsonify FILE --page N` and
+  `POST /api/documents/{id}/pages/{n}/jsonify`. Existing prompts and cache keys are unchanged.
+- **A real JSON viewer**, for Jsonify and for structured data in the LLM tab: colours, line numbers, folding, search, and a
+  click on a value shows it on the page. Jsonify results also download as `.json`.
+- **Full screen** (`f`, or the button next to the tabs) for the page inspector's text panel, with or without the page image.
+- **Structured data survives provider limits.** A schema that is too complex for the provider to enforce is sent again in
+  the prompt, with a warning, instead of failing. A reply cut off by the output limit keeps every complete value.
 - **See Markdown transcriptions rendered.** Text from the Markdown prompt (and from Mistral OCR, which returns
   Markdown) now shows as a formatted page with headings, lists and tables, in the page inspector (LLM, OCR and
   *Columns*) and in *Full text*. *Source* / *Rendered* (or `m` in the inspector) switches to the raw Markdown and

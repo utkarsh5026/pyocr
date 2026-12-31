@@ -8,7 +8,7 @@ import openai
 
 from ..config import Settings
 from . import catalog
-from .base import Provider, ProviderError, TranscriptionRequest, TranscriptionResult
+from .base import Provider, ProviderError, TranscriptionRequest, TranscriptionResult, request_error
 
 
 class _OpenAIChatBase(Provider):
@@ -75,7 +75,7 @@ class _OpenAIChatBase(Provider):
         except openai.RateLimitError as exc:
             raise ProviderError(f"{self.label}: rate limited, try again shortly") from exc
         except openai.APIStatusError as exc:
-            raise ProviderError(f"{self.label}: API error {exc.status_code}: {exc.message}") from exc
+            raise request_error(f"{self.label}: API error {exc.status_code}: {exc.message}", exc.status_code, req) from exc
         except openai.APIConnectionError as exc:
             raise ProviderError(f"{self.label}: connection error: {exc}") from exc
 

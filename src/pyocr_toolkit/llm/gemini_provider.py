@@ -7,7 +7,7 @@ from google.genai import errors, types
 
 from ..config import Settings
 from . import catalog
-from .base import Provider, ProviderError, TranscriptionRequest, TranscriptionResult
+from .base import Provider, ProviderError, TranscriptionRequest, TranscriptionResult, request_error
 
 
 def _image_parts(req: TranscriptionRequest) -> list:
@@ -84,7 +84,7 @@ class GeminiProvider(Provider):
                 ),
             )
         except errors.ClientError as exc:
-            raise ProviderError(f"{self.label}: {exc.code} {exc.message}") from exc
+            raise request_error(f"{self.label}: {exc.code} {exc.message}", exc.code, req) from exc
         except errors.ServerError as exc:
             raise ProviderError(f"{self.label}: server error {exc.code} {exc.message}") from exc
 

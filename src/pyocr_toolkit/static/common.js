@@ -501,6 +501,12 @@ async function initLlmPicker(root, opts = {}) {
       if (body.prompt_mode === "extract") body.extract_schema = schema.value();
       return body;
     },
+    /** Switch to structured data with this JSON Schema in the field editor (Jsonify's "Edit the fields"). */
+    useSchema(jsonSchema) {
+      promptSel.value = "extract";
+      promptSel.dispatchEvent(new Event("change", { bubbles: true }));
+      schema.load(jsonSchema);
+    },
     /** True when the prompt fills a schema (structured data) instead of transcribing. */
     isExtract: () => promptSel.value === "extract",
     describe() {
@@ -951,17 +957,15 @@ function initSchemaPicker(root, presets, context, pageContext) {
 
   ta.addEventListener("input", () => { makeCustom(); check(); });
   sel.addEventListener("change", sync);
-  initSchemaDrafter(root, {
-    context, pageContext,
-    current: () => ta.value,
-    apply(schema) {
-      editor.set(_pretty(schema));
-      makeCustom();
-      openPanel("edit");
-      showTab("fields", true);
-      check(true);
-    },
-  });
+  /** Put a schema made by a model into the editor, open for review. */
+  function load(schema) {
+    editor.set(_pretty(schema));
+    makeCustom();
+    openPanel("edit");
+    showTab("fields", true);
+    check(true);
+  }
+  initSchemaDrafter(root, { context, pageContext, current: () => ta.value, apply: load });
   $$("[data-schema-tab]", root).forEach((b) => b.addEventListener("click", () => showTab(b.dataset.schemaTab)));
   $$("[data-preview]", root).forEach((b) => b.addEventListener("click", () => showPreview(b.dataset.preview)));
   summary.addEventListener("click", (e) => {
@@ -993,6 +997,7 @@ function initSchemaPicker(root, presets, context, pageContext) {
     /** Re-check after the provider or model changed (their notes depend on it). */
     recheck: () => check(),
     value,
+    load,
     label: () => (last?.ok ? last.label : sel.options[sel.selectedIndex]?.text) || "schema",
   };
 }

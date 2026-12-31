@@ -100,10 +100,16 @@
         <button data-tab="native" class="active" title="Embedded text layer (1)">{{ icon('type') }}Native</button>
         <button data-tab="ocr" title="OCR engine output (2)">{{ icon('cpu') }}OCR</button>
         <button data-tab="llm" title="LLM transcription (3)">{{ icon('sparkles') }}LLM</button>
+        <button data-tab="jsonify" title="The best JSON structure for this page, and why (6)">{{ icon('braces') }}Jsonify</button>
       </span>
       <span class="tab-group tab-modes" aria-label="View">
         <button data-tab="compare" title="Word diff and error rates between two sources (4)">{{ icon('diff') }}Diff</button>
         <button data-tab="side" title="Native, OCR and LLM text in columns (5)">{{ icon('columns') }}Columns</button>
+      </span>
+      {# Full screen covers the app's bars with this panel and the page image; the page can be hidden too. #}
+      <span class="full-actions">
+        <button type="button" id="full-page" class="btn small ghost icon-only" aria-pressed="true" title="Hide the page image" aria-label="Page image">{{ icon('image') }}</button>
+        <button type="button" id="full-toggle" class="btn small ghost icon-only" aria-pressed="false" title="Full screen (f)" aria-label="Full screen">{{ icon('maximize') }}</button>
       </span>
     </nav>
 
@@ -167,6 +173,31 @@
       <pre id="llm-text" class="text"></pre>
     </div>
 
+    {# Jsonify: a model designs the JSON structure for this page and explains it, then fills it in (jsonify.js). #}
+    <div class="tab-body" data-tab="jsonify" hidden>
+      <form id="jz-form" class="jz-form">
+        <input id="jz-goal" maxlength="2000" autocomplete="off" aria-label="What the data is for (optional)"
+          placeholder="What do you need the data for? (optional)">
+        <button id="jz-run" class="btn primary" title="Design the best JSON for this page and fill it in (s)">{{ icon('braces') }}<span class="lbl">Jsonify this page</span></button>
+      </form>
+      <div class="tab-meta small">
+        <span id="jz-model"></span> <a href="#" id="jz-change">Change</a>
+        <div class="spacer"></div>
+        <select id="jz-pick" aria-label="Stored results for this page" hidden></select>
+      </div>
+      <div id="jz-out" class="jz-out" aria-live="polite"></div>
+      <template id="jz-actions">
+        <button type="button" class="btn small ghost icon-only" data-jz="copy" title="Copy" aria-label="Copy">{{ icon('copy') }}</button>
+        <button type="button" class="btn small ghost icon-only" data-jz="download" title="Download as a .json file" aria-label="Download">{{ icon('download') }}</button>
+        <details class="menu"><summary class="btn small ghost icon-only" title="More" aria-label="More actions">⋯</summary>
+          <div>
+            <button type="button" data-jz="edit" title="Open this structure in the field editor (LLM tab) to change it">{{ icon('pencil') }}Edit the fields</button>
+            <button type="button" data-jz="all" title="Fill this structure in from every page, as a background job">{{ icon('layers') }}Run on all pages</button>
+          </div>
+        </details>
+      </template>
+    </div>
+
     <div class="tab-body" data-tab="side" hidden>
       <div class="side-cols">
         <section class="side-col"><div class="side-head"><b>{{ icon('type') }}Native</b><span id="side-native-meta"></span></div><pre id="side-native" class="text"></pre></section>
@@ -196,4 +227,6 @@
 </main>
 {% endblock %}
 {% block scripts %}<script src="/static/markdown.js?v={{ version }}"></script>
+<script src="/static/jsonview.js?v={{ version }}"></script>
+<script src="/static/jsonify.js?v={{ version }}"></script>
 <script src="/static/workspace.js?v={{ version }}"></script>{% endblock %}
